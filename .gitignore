@@ -1,0 +1,8 @@
+/.env
+/.venv
+/assets
+/config.py
+/data
+/main.py
+/moves_database.py
+/requirements.txt
