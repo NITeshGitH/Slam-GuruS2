@@ -1,172 +1,354 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-from config import users_collection, cards_collection
+from config import users_collection, cards_collection, check_rate_limit
 import logging
+import traceback
+import asyncio
+from functools import wraps
 
+# Set up logging with proper format
 logger = logging.getLogger(__name__)
 
-class Select(commands.Cog):
-    def __init__(self, bot: commands.Bot):
-        self.bot = bot
+# Constants
+COMMAND_COOLDOWN = 15  # seconds between select command uses
+SELECTION_TIMEOUT = 60  # seconds before selection view times out
+MAX_SELECTED_CARDS = 3  # maximum number of cards that can be selected
 
-    async def fetch_cards_from_db(self):
-        """Fetch all cards from the MongoDB collection."""
+# Decorator for database operation retries
+def with_database_retry(max_retries=3, retry_delay=1.0):
+    def decorator(func):
+        @wraps(func)
+        async def wrapper(*args, **kwargs):
+            for attempt in range(max_retries):
+                try:
+                    return await func(*args, **kwargs)
+                except Exception as e:
+                    if attempt < max_retries - 1:
+                        logger.warning(f"Database operation failed, retrying ({attempt+1}/{max_retries}): {e}")
+                        await asyncio.sleep(retry_delay)
+                    else:
+                        logger.error(f"Database operation failed after {max_retries} attempts: {e}")
+                        logger.error(traceback.format_exc())
+                        raise
+        return wrapper
+    return decorator
+
+# Database service class
+class SelectDatabaseService:
+    @staticmethod
+    @with_database_retry()
+    async def get_user_data(user_id):
+        """Get user data with retry mechanism"""
+        return await users_collection.find_one({"user_id": user_id})
+    
+    @staticmethod
+    @with_database_retry()
+    async def update_selected_cards(user_id, selected_cards):
+        """Update user's selected cards with retry mechanism"""
+        return await users_collection.update_one(
+            {"user_id": user_id},
+            {"$set": {"selected_cards": selected_cards}}
+        )
+    
+    @staticmethod
+    @with_database_retry()
+    async def fetch_all_cards():
+        """Fetch all cards with retry mechanism"""
         try:
             cards = await cards_collection.find().to_list(length=None)
-            logger.info("Cards fetched successfully from MongoDB")
             return cards
         except Exception as e:
             logger.error(f"Error fetching cards from MongoDB: {e}")
+            logger.error(traceback.format_exc())
             return []
 
-    @app_commands.command(name="select", description="Select up to 3 cards for battles")
-    async def select(self, interaction: discord.Interaction):
-        # Defer the response to avoid timeout
-        await interaction.response.defer(thinking=True)
+class CardSelectView(discord.ui.View):
+    def __init__(self, user_id, user_cards, available_cards, selected_cards, selection_number, select_instance):
+        super().__init__(timeout=SELECTION_TIMEOUT)
+        self.user_id = user_id
+        self.user_cards = user_cards
+        self.available_cards = available_cards
+        self.selected_cards = selected_cards
+        self.selection_number = selection_number
+        self.select_instance = select_instance
         
-        user_id = str(interaction.user.id)
-
-        # Check if the user exists in the database
-        user_data = await users_collection.find_one({"user_id": user_id})
-
-        if not user_data:
-            await interaction.followup.send("You don't have an account. Please use the `/reset` command to create one.")
-            return
-
-        if "cards" not in user_data or not user_data["cards"]:
-            await interaction.followup.send("You don't have any cards to select!")
-            return
-
-        # Get the user's cards
-        user_cards = user_data["cards"]
-
-        # Check how many unique player names are available
-        unique_player_names = {card['player_name'] for card in user_cards}
-        if len(unique_player_names) < 3:
-            await interaction.followup.send("You don't have enough unique cards for selection. You need at least 3 unique cards.")
-            return
-
-        # Start the selection process
-        selected_cards = []
-        await self.select_card(interaction, user_cards, selected_cards, 1)
-
-    async def select_card(self, interaction, user_cards, selected_cards, selection_number):
-        if selection_number > 3:
-            # If 3 cards have been selected, save the selection to the database
-            user_id = str(interaction.user.id)
-            await users_collection.update_one(
-                {"user_id": user_id},
-                {"$set": {"selected_cards": selected_cards}}
+        # Create options for the dropdown
+        options = [
+            discord.SelectOption(
+                label=card.get('player_name', 'Unknown'),
+                description=f"Level: {card.get('level', 0)} | OVR: {card.get('ovr', 0)} | Type: {card.get('card_type', 'Unknown')}",
+                value=f"{index}"
             )
-
-            # Confirm the selection
+            for index, card in enumerate(available_cards)
+        ]
+        
+        # Create a dropdown for card selection
+        self.select_dropdown = discord.ui.Select(
+            placeholder=f"Select Card {selection_number}/{MAX_SELECTED_CARDS}",
+            options=options,
+            min_values=1,
+            max_values=1
+        )
+        self.select_dropdown.callback = self.select_callback
+        self.add_item(self.select_dropdown)
+        
+        self.message = None
+    
+    async def select_callback(self, interaction: discord.Interaction):
+        try:
+            # Check if correct user
+            if str(interaction.user.id) != self.user_id:
+                await interaction.response.send_message(
+                    "You cannot make selections on someone else's card selection!",
+                    ephemeral=True
+                )
+                logger.warning(f"User {interaction.user.id} attempted to use card select belonging to {self.user_id}")
+                return
+            
+            # First acknowledge the interaction to keep it alive
+            await interaction.response.defer()
+            
+            selected_index = int(self.select_dropdown.values[0])
+            selected_card = self.available_cards[selected_index]
+            self.selected_cards.append(selected_card)
+            
+            logger.info(f"User {self.user_id} selected card {selected_card.get('player_name', 'Unknown')} as card {self.selection_number}/{MAX_SELECTED_CARDS}")
+            
+            # If this is the last selection, update database and show confirmation
+            if self.selection_number == MAX_SELECTED_CARDS:
+                try:
+                    # Update database
+                    await SelectDatabaseService.update_selected_cards(self.user_id, self.selected_cards)
+                    logger.info(f"Updated selected cards for user {self.user_id}")
+                    
+                    # Create confirmation embed
+                    embed = self.create_confirmation_embed()
+                    
+                    # Show confirmation
+                    await interaction.edit_original_response(content="", embed=embed, view=None)
+                    logger.info(f"User {self.user_id} completed card selection")
+                except Exception as e:
+                    logger.error(f"Error updating selected cards: {e}")
+                    logger.error(traceback.format_exc())
+                    await interaction.edit_original_response(
+                        content="An error occurred while saving your card selection. Please try again.",
+                        embed=None,
+                        view=None
+                    )
+            else:
+                # Continue to the next card selection
+                try:
+                    # Filter out already selected cards
+                    next_available_cards = [
+                        card for card in self.user_cards 
+                        if card.get('player_name') not in {c.get('player_name') for c in self.selected_cards}
+                    ]
+                    
+                    # Create new view for next selection
+                    next_view = CardSelectView(
+                        self.user_id,
+                        self.user_cards,
+                        next_available_cards,
+                        self.selected_cards,
+                        self.selection_number + 1,
+                        self.select_instance
+                    )
+                    
+                    # Update the view
+                    await interaction.edit_original_response(
+                        content=f"Select card {self.selection_number + 1}/{MAX_SELECTED_CARDS}",
+                        view=next_view
+                    )
+                except Exception as e:
+                    logger.error(f"Error continuing to next card selection: {e}")
+                    logger.error(traceback.format_exc())
+                    await interaction.edit_original_response(
+                        content="An error occurred while processing your selection. Please try again.",
+                        view=None
+                    )
+        except Exception as e:
+            logger.error(f"Error in card select callback: {e}")
+            logger.error(traceback.format_exc())
+            try:
+                await interaction.edit_original_response(
+                    content="An error occurred while processing your selection. Please try again.",
+                    view=None
+                )
+            except:
+                pass
+    
+    def create_confirmation_embed(self):
+        """Create an embed confirming the card selection"""
+        try:
             embed = discord.Embed(
                 title="Cards Selected",
                 description="You have successfully selected the following cards:",
                 color=discord.Color.green()
             )
-            for card in selected_cards:
+            
+            for i, card in enumerate(self.selected_cards, 1):
                 embed.add_field(
-                    name=card['player_name'],
-                    value=f"Level: {card.get('level', 0)} | OVR: {card['ovr']} | Type: {card['card_type']}",
+                    name=f"{i}. {card.get('player_name', 'Unknown')}",
+                    value=f"Level: {card.get('level', 0)} | OVR: {card.get('ovr', 0)} | Type: {card.get('card_type', 'Unknown')}",
                     inline=False
                 )
-                
-            # Use the right method to send a message depending on the interaction state
+            
+            return embed
+        except Exception as e:
+            logger.error(f"Error creating confirmation embed: {e}")
+            logger.error(traceback.format_exc())
+            # Return a basic embed if there's an error
+            error_embed = discord.Embed(
+                title="Cards Selected",
+                description="Your cards have been selected, but there was an error displaying details.",
+                color=discord.Color.yellow()
+            )
+            return error_embed
+            
+    async def on_timeout(self):
+        """Handle view timeout"""
+        try:
+            if self.message and not getattr(self, 'selected_cards', None):  # Use getattr with default to avoid attribute error
+                embed = discord.Embed(
+                    title="Selection Timed Out",
+                    description="You took too long to select a card. Please try again.",
+                    color=discord.Color.red()
+                )
+                await self.message.edit(embed=embed, view=None)
+                logger.info(f"Card selection timed out for user {self.user_id}")
+        except Exception as e:
+            logger.error(f"Error in card select timeout: {e}")
+            logger.error(traceback.format_exc())
+
+class Select(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self.cards_cache = None
+        self.last_cache_time = 0
+        self.cache_lock = asyncio.Lock()
+
+    async def get_cached_cards(self):
+        """Get cards with caching"""
+        current_time = asyncio.get_event_loop().time()
+        
+        async with self.cache_lock:
+            # If cache is valid (less than 1 hour old), return it
+            if self.cards_cache is not None and current_time - self.last_cache_time < 3600:
+                logger.debug("Using cached cards data")
+                return self.cards_cache
+            
+            # Otherwise, fetch and cache new cards
             try:
-                # Try to use edit_message if we're in a callback
-                await interaction.response.edit_message(content="", embed=embed, view=None)
+                logger.info("Refreshing cards cache")
+                self.cards_cache = await SelectDatabaseService.fetch_all_cards()
+                self.last_cache_time = current_time
+                return self.cards_cache
+            except Exception as e:
+                logger.error(f"Error refreshing cards cache: {e}")
+                logger.error(traceback.format_exc())
+                # If we have an existing cache, return it even if expired
+                if self.cards_cache is not None:
+                    logger.warning("Returning expired cards cache due to error")
+                    return self.cards_cache
+                return []
+
+    @app_commands.command(name="select", description=f"Select up to {MAX_SELECTED_CARDS} cards for battles")
+    async def select(self, interaction: discord.Interaction):
+        user_id = str(interaction.user.id)
+        
+        try:
+            # Check rate limit
+            if not await check_rate_limit(user_id, "select", 1, COMMAND_COOLDOWN):
+                await interaction.response.send_message(
+                    f"Please wait before using this command again.",
+                    ephemeral=True
+                )
+                logger.warning(f"Rate limit hit for user {user_id} on select command")
+                return
+                
+            # Defer the response to avoid timeout
+            await interaction.response.defer(thinking=True)
+            
+            try:
+                # Check if the user exists in the database
+                user_data = await SelectDatabaseService.get_user_data(user_id)
+            except Exception as e:
+                logger.error(f"Error fetching user data: {e}")
+                logger.error(traceback.format_exc())
+                await interaction.followup.send(
+                    "An error occurred while checking your account. Please try again.",
+                    ephemeral=True
+                )
+                return
+
+            if not user_data:
+                await interaction.followup.send(
+                    "You don't have an account. Please use the `/reset` command to create one.",
+                    ephemeral=True
+                )
+                logger.info(f"User {user_id} attempted to select cards without an account")
+                return
+
+            # Get the user's cards
+            user_cards = user_data.get("cards", [])
+            
+            if not user_cards:
+                await interaction.followup.send(
+                    "You don't have any cards to select!",
+                    ephemeral=True
+                )
+                logger.info(f"User {user_id} attempted to select cards with no cards")
+                return
+
+            # Check how many unique player names are available
+            unique_player_names = {card.get('player_name') for card in user_cards if 'player_name' in card}
+            if len(unique_player_names) < MAX_SELECTED_CARDS:
+                await interaction.followup.send(
+                    f"You don't have enough unique cards for selection. You need at least {MAX_SELECTED_CARDS} unique cards.",
+                    ephemeral=True
+                )
+                logger.info(f"User {user_id} attempted to select cards with insufficient unique cards: {len(unique_player_names)}")
+                return
+
+            # Start the selection process - create initial view
+            selected_cards = []
+            available_cards = user_cards.copy()  # Start with all cards available
+            
+            view = CardSelectView(
+                user_id,
+                user_cards,
+                available_cards,
+                selected_cards,
+                1,  # First selection
+                self
+            )
+            
+            # Send the initial selection message
+            message = await interaction.followup.send(
+                content=f"Select card 1/{MAX_SELECTED_CARDS}",
+                view=view
+            )
+            view.message = message
+            logger.info(f"Started card selection process for user {user_id}")
+            
+        except Exception as e:
+            logger.error(f"Error in select command: {e}")
+            logger.error(traceback.format_exc())
+            try:
+                await interaction.followup.send(
+                    "An error occurred while processing your request. Please try again.",
+                    ephemeral=True
+                )
             except:
                 try:
-                    # Try to use response.send_message as a fallback
-                    await interaction.response.send_message(embed=embed)
-                except:
-                    # Last resort: try to use channel.send if we can get the channel
-                    try:
-                        await interaction.channel.send(f"<@{user_id}> Selected cards saved!", embed=embed)
-                    except Exception as e:
-                        logger.error(f"Failed to send confirmation message: {e}")
-            return
-
-        # Filter out previously selected cards and similar cards with the same player_name
-        available_cards = [card for card in user_cards if card['player_name'] not in {c['player_name'] for c in selected_cards}]
-
-        # Create options for the dropdown
-        options = [
-            discord.SelectOption(
-                label=card['player_name'],
-                description=f"Level: {card.get('level', 0)} | OVR: {card['ovr']} | Type: {card['card_type']}",
-                value=f"{card['player_name']}_{i}"
-            )
-            for i, card in enumerate(available_cards)
-        ]
-
-        if not options:
-            await interaction.followup.send("No more unique cards available for selection.")
-            return
-
-        # Create a dropdown for card selection
-        select = discord.ui.Select(
-            placeholder=f"Select Card {selection_number}",
-            options=options
-        )
-
-        async def select_callback(interaction: discord.Interaction):
-            # First acknowledge the interaction to keep it alive
-            try:
-                await interaction.response.defer()
-            except:
-                pass
-                
-            selected_value = select.values[0]
-            selected_index = int(selected_value.split('_')[1])
-            selected_card = available_cards[selected_index]
-            selected_cards.append(selected_card)
-
-            # If this is the last selection, display the confirmation right away
-            if selection_number == 3:
-                # If this was the third card, update the database
-                user_id = str(interaction.user.id)
-                await users_collection.update_one(
-                    {"user_id": user_id},
-                    {"$set": {"selected_cards": selected_cards}}
-                )
-                
-                # Create confirmation embed
-                embed = discord.Embed(
-                    title="Cards Selected",
-                    description="You have successfully selected the following cards:",
-                    color=discord.Color.green()
-                )
-                for card in selected_cards:
-                    embed.add_field(
-                        name=card['player_name'],
-                        value=f"Level: {card.get('level', 0)} | OVR: {card['ovr']} | Type: {card['card_type']}",
-                        inline=False
+                    await interaction.response.send_message(
+                        "An error occurred while processing your request. Please try again.",
+                        ephemeral=True
                     )
-                
-                # Show confirmation right here
-                await interaction.edit_original_response(content="", embed=embed, view=None)
-            else:
-                # Otherwise, continue to the next card selection
-                await self.select_card(interaction, user_cards, selected_cards, selection_number + 1)
-
-        select.callback = select_callback
-
-        # Create a view and add the select dropdown
-        view = discord.ui.View(timeout=60)
-        view.add_item(select)
-
-        if selection_number == 1:
-            await interaction.followup.send(view=view)
-        else:
-            try:
-                # Try to edit the original message if possible
-                await interaction.edit_original_response(content="", view=view)
-            except:
-                # Fallback to sending a new message
-                await interaction.response.send_message(view=view)
+                except:
+                    pass  # Last resort if all else fails
 
 async def setup(bot):
     await bot.add_cog(Select(bot))
+    logger.info("Select cog loaded successfully")

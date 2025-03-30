@@ -1,10 +1,65 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-from config import users_collection
+from config import users_collection, check_rate_limit
 import logging
+import traceback
+import asyncio
+from functools import wraps
 
+# Set up logging with proper format
 logger = logging.getLogger(__name__)
+
+# Constants
+DEFAULT_BALANCE = 0
+DEFAULT_XP_STARS = 0
+COMMAND_COOLDOWN = 60  # 1 minute between reset attempts
+
+# Decorator for database operation retries
+def with_database_retry(max_retries=3, retry_delay=1.0):
+    def decorator(func):
+        @wraps(func)
+        async def wrapper(*args, **kwargs):
+            for attempt in range(max_retries):
+                try:
+                    return await func(*args, **kwargs)
+                except Exception as e:
+                    if attempt < max_retries - 1:
+                        logger.warning(f"Database operation failed, retrying ({attempt+1}/{max_retries}): {e}")
+                        await asyncio.sleep(retry_delay)
+                    else:
+                        logger.error(f"Database operation failed after {max_retries} attempts: {e}")
+                        logger.error(traceback.format_exc())
+                        raise
+        return wrapper
+    return decorator
+
+# Database service class
+class ResetDatabaseService:
+    @staticmethod
+    @with_database_retry()
+    async def check_user_exists(user_id):
+        """Check if user already exists in the database"""
+        return await users_collection.find_one({"user_id": user_id})
+    
+    @staticmethod
+    @with_database_retry()
+    async def create_new_user(user_id):
+        """Create a new user in the database with default values"""
+        new_user_data = {
+            "user_id": user_id,
+            "balance": DEFAULT_BALANCE,
+            "xp_star": DEFAULT_XP_STARS,
+            "battles_won": 0,
+            "battles_lost": 0,
+            "battle_streak": 0,
+            "total_cards": 0,
+            "selected_cards": [],
+            "cards": []
+        }
+        
+        result = await users_collection.insert_one(new_user_data)
+        return result.inserted_id is not None
 
 class Reset(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -13,31 +68,52 @@ class Reset(commands.Cog):
     @app_commands.command(name="reset", description="Reset your user data in the database")
     async def reset(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
+        
+        try:
+            # Check rate limit
+            if not await check_rate_limit(user_id, "reset", 1, COMMAND_COOLDOWN):
+                await interaction.response.send_message(
+                    f"Please wait before using this command again.",
+                    ephemeral=True
+                )
+                logger.warning(f"Rate limit hit for user {user_id} on reset command")
+                return
+                
+            # Check if the user already exists in the database
+            user_data = await ResetDatabaseService.check_user_exists(user_id)
 
-        # Check if the user already exists in the database
-        user_data = await users_collection.find_one({"user_id": user_id})
+            if user_data:
+                await interaction.response.send_message(
+                    "You already have an account. You cannot use the `/reset` command again.",
+                    ephemeral=True
+                )
+                logger.info(f"User {user_id} attempted to reset an existing account")
+                return
 
-        if user_data:
-            await interaction.response.send_message("You already have an account. You cannot use the `/reset` command again.", ephemeral=True)
-            return
-
-        # Create a new user document with the specified schema
-        new_user_data = {
-            "user_id": user_id,
-            "balance": 0,
-            "xp_star": 0,
-            "battles_won": 0,
-            "battles_lost": 0,
-            "streak": 0,
-            "total_cards": 0,
-            "selected_cards": [],
-            "cards": []
-        }
-
-        # Insert the new user document into the database
-        await users_collection.insert_one(new_user_data)
-
-        await interaction.response.send_message("Your account has been created successfully!", ephemeral=True)
+            # Create a new user document
+            success = await ResetDatabaseService.create_new_user(user_id)
+            
+            if success:
+                await interaction.response.send_message(
+                    "Your account has been created successfully!",
+                    ephemeral=True
+                )
+                logger.info(f"New account created for user {user_id}")
+            else:
+                await interaction.response.send_message(
+                    "Failed to create your account. Please try again later.",
+                    ephemeral=True
+                )
+                logger.error(f"Failed to create account for user {user_id}")
+                
+        except Exception as e:
+            logger.error(f"Error in reset command: {e}")
+            logger.error(traceback.format_exc())
+            await interaction.response.send_message(
+                "An error occurred while processing your request. Please try again later.",
+                ephemeral=True
+            )
 
 async def setup(bot):
     await bot.add_cog(Reset(bot))
+    logger.info("Reset cog loaded successfully")

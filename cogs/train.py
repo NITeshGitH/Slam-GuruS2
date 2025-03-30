@@ -119,8 +119,17 @@ class MoveSelect(Select):
                 )
                 return
 
-            # Get the card's current moves array
-            card = next((card for card in user_data.get("cards", []) if str(card['_id']) == str(self.card_id)), None)
+            # First try to find the user document
+            user_data = await users_collection.find_one({"user_id": self.user_id})
+            card = None
+
+            if user_data and "cards" in user_data:
+                # Find the specific card by _id
+                for card_doc in user_data["cards"]:
+                    if str(card_doc.get("_id")) == str(self.card_id):
+                        card = card_doc
+                        break
+            
             if not card:
                 await interaction.response.send_message(
                     "Card not found. It may have been sold or removed.",
@@ -128,10 +137,9 @@ class MoveSelect(Select):
                 )
                 return
                 
-            current_moves = card.get('moves', [None] * 5)  # Initialize with None if not exists
 
             # Check if the move is already learned
-            if any(move and move.get('name') == selected_move['name'] for move in current_moves):
+            if any(move and move.get('name') == selected_move['name'] for move in card.get('moves', [None] * 5)):
                 await interaction.response.send_message(
                     f"**{self.card_name}** has already learned **{selected_move['name']}**!",
                     ephemeral=True
@@ -139,7 +147,7 @@ class MoveSelect(Select):
                 return
                 
             # Create a confirmation view
-            confirm_view = ConfirmTrainingView(self.user_id, self.card_id, self.card_name, selected_move, current_moves, self.move_index, current_balance)
+            confirm_view = ConfirmTrainingView(self.user_id, card, self.card_id, self.move_index, selected_move)
             
             embed = discord.Embed(
                 title="Confirm Training",
@@ -161,15 +169,14 @@ class MoveSelect(Select):
             )
 
 class ConfirmTrainingView(View):
-    def __init__(self, user_id, card_id, card_name, selected_move, current_moves, move_index, current_balance):
-        super().__init__(timeout=60.0)
+    def __init__(self, user_id, card, card_id, move_index, selected_move):
+        super().__init__(timeout=30.0)
         self.user_id = user_id
+        self.card = card
         self.card_id = card_id
-        self.card_name = card_name
-        self.selected_move = selected_move
-        self.current_moves = current_moves
         self.move_index = move_index
-        self.current_balance = current_balance
+        self.selected_move = selected_move
+        self.confirmed = False
         self.message = None
         
         # Add confirm button
@@ -183,92 +190,99 @@ class ConfirmTrainingView(View):
         self.add_item(cancel_button)
     
     async def confirm_callback(self, interaction: discord.Interaction):
-        if str(interaction.user.id) != self.user_id:
-            await interaction.response.send_message("You cannot use this button!", ephemeral=True)
-            return
-            
         try:
-            # Update the move at the specific index
-            self.current_moves[self.move_index] = self.selected_move
-
-            # Get the user's data to check if the card is in selected_cards
-            user_data = await TrainDatabaseService.get_user_data(self.user_id)
-            if not user_data:
-                await interaction.response.send_message(
-                    "Failed to retrieve your account information. Please try again.",
-                    ephemeral=True
-                )
+            if str(interaction.user.id) != self.user_id:
+                await interaction.response.send_message("This isn't your training session!", ephemeral=True)
                 return
-                
-            selected_cards = user_data.get("selected_cards", [])
             
-            # Check if the card is in the selected_cards array
-            is_selected = False
-            selected_card_index = -1
-            for i, card in enumerate(selected_cards):
-                if str(card.get('_id', '')) == str(self.card_id):
-                    is_selected = True
-                    selected_card_index = i
+            await interaction.response.defer()
+            
+            # Find the user document
+            user_data = await users_collection.find_one({"user_id": self.user_id})
+            if not user_data:
+                await interaction.followup.send("User not found. Please try again.")
+                return
+            
+            # Check if user has enough coins
+            current_balance = user_data.get('balance', 0)
+            if current_balance < MOVE_COST:
+                await interaction.followup.send(f"You need {MOVE_COST:,} coins to learn a move!")
+                return
+            
+            # Find the card in the user's cards
+            card_index = None
+            for i, card in enumerate(user_data.get("cards", [])):
+                if str(card.get("_id")) == str(self.card_id):
+                    card_index = i
                     break
             
-            # Update the database
-            success = await TrainDatabaseService.update_card_with_move(
-                self.user_id, 
-                self.card_id,
-                self.current_moves,
-                is_selected,
-                selected_card_index
+            if card_index is None:
+                await interaction.followup.send("Card not found. It may have been sold or removed.")
+                return
+            
+            # Get the current card
+            card = user_data["cards"][card_index]
+            
+            # Ensure the card has a moves array
+            if "moves" not in card or card["moves"] is None:
+                card["moves"] = [None] * 5
+            elif len(card["moves"]) <= self.move_index:
+                # Extend the array if needed
+                card["moves"].extend([None] * (self.move_index + 1 - len(card["moves"])))
+            
+            # Update the move
+            card["moves"][self.move_index] = self.selected_move
+            
+            # Update in database
+            await users_collection.update_one(
+                {"user_id": self.user_id},
+                {
+                    "$set": {f"cards.{card_index}.moves": card["moves"]},
+                    "$inc": {"balance": -MOVE_COST}
+                }
             )
-
-            if success:
-                embed = discord.Embed(
-                    title=f"{self.card_name} has learned {self.selected_move['name']}",
-                    description=self.selected_move["description"],
-                    color=discord.Color.green()
-                )
+            
+            # Also update in selected_cards if this card is selected
+            if "selected_cards" in user_data:
+                for i, selected_card in enumerate(user_data["selected_cards"]):
+                    if str(selected_card.get("_id")) == str(self.card_id):
+                        await users_collection.update_one(
+                            {"user_id": self.user_id},
+                            {"$set": {f"selected_cards.{i}.moves": card["moves"]}}
+                        )
+                        break
+            
+            # Send confirmation message
+            embed = discord.Embed(
+                title="Move Trained Successfully!",
+                description=f"**{self.card['player_name']}** has learned **{self.selected_move['name']}**!",
+                color=discord.Color.green()
+            )
+            embed.add_field(name="Cost", value=f"{MOVE_COST:,} coins", inline=True)
+            embed.add_field(name="New Balance", value=f"{current_balance - MOVE_COST:,} coins", inline=True)
+            
+            # Clear the view by editing the original message
+            if self.message:
+                await self.message.edit(view=None)
                 
-                # Show all current moves
-                moves_text = ""
-                for i, move in enumerate(self.current_moves):
-                    if move:
-                        moves_text += f"Move {i+1}: **{move['name']}**\n"
-                    else:
-                        moves_text += f"Move {i+1}: Empty\n"
-                embed.add_field(name="Current Moves", value=moves_text, inline=False)
-                embed.add_field(name="Current Balance", value=f"{self.current_balance - MOVE_COST:,}", inline=True)
-                
-                # Add a note if the card is in selected team
-                if is_selected:
-                    embed.add_field(name="Team Status", value="✅ This card is in your team and has been updated.", inline=False)
-                
-                logger.info(f"User {self.user_id} learned move {self.selected_move['name']} for card {self.card_id}")
-                await interaction.response.edit_message(embed=embed, view=None)
-            else:
-                await interaction.response.send_message(
-                    "Failed to learn the move. Please try again.",
-                    ephemeral=True
-                )
-                logger.warning(f"Database update failed for user {self.user_id}, card {self.card_id}")
+            await interaction.followup.send(embed=embed)
+            
+            self.confirmed = True
+            self.stop()
+            logger.info(f"User {self.user_id} successfully trained {self.selected_move['name']} for {self.card['player_name']} and paid {MOVE_COST} coins")
         except Exception as e:
             logger.error(f"Error in confirm_callback: {e}")
             logger.error(traceback.format_exc())
-            await interaction.response.send_message(
-                "An error occurred while processing your request. Please try again later.",
-                ephemeral=True
-            )
+            await interaction.followup.send("An error occurred while training the move. Please try again.")
     
     async def cancel_callback(self, interaction: discord.Interaction):
         if str(interaction.user.id) != self.user_id:
-            await interaction.response.send_message("You cannot use this button!", ephemeral=True)
+            await interaction.response.send_message("This isn't your training session!", ephemeral=True)
             return
-            
-        embed = discord.Embed(
-            title="Training Cancelled",
-            description="You decided not to learn this move.",
-            color=discord.Color.red()
-        )
-        await interaction.response.edit_message(embed=embed, view=None)
-        logger.info(f"User {self.user_id} cancelled training for card {self.card_id}")
+        
+        await interaction.response.edit_message(content="Training canceled.", view=None)
+        self.stop()
+        logger.info(f"User {self.user_id} canceled move training")
 
     async def on_timeout(self):
         if self.message:
@@ -279,23 +293,6 @@ class ConfirmTrainingView(View):
             )
             await self.message.edit(embed=embed, view=None)
             logger.info(f"Training confirmation timed out for user {self.user_id}")
-
-class MoveSelectView(View):
-    def __init__(self, moves, user_id, card_id, card_name, current_level, move_index):
-        super().__init__(timeout=60.0)
-        self.add_item(MoveSelect(moves, user_id, card_id, card_name, current_level, move_index))
-        self.message = None
-        self.user_id = user_id
-        
-    async def on_timeout(self):
-        if self.message:
-            embed = discord.Embed(
-                title="Training Timed Out",
-                description="You took too long to select a move. Please try again.",
-                color=discord.Color.red()
-            )
-            await self.message.edit(embed=embed, view=None)
-            logger.info(f"Move selection timed out for user {self.user_id}")
 
 class CardSelect(Select):
     def __init__(self, cards_with_indices, user_id, train_cog):
@@ -369,9 +366,18 @@ class CardSelect(Select):
                     inline=False
                 )
             
-            view = MoveSelectView(available_moves, self.user_id, selected_card['_id'], player_name, current_level, move_index)
+            move_select = MoveSelect(
+                available_moves,
+                self.user_id,
+                card_id,
+                player_name,
+                current_level,
+                move_index
+            )
+            view = View(timeout=60)
+            view.add_item(move_select)
             await interaction.response.edit_message(embed=embed, view=view)
-            view.message = await interaction.original_response()
+            move_select.message = await interaction.original_response()
         except Exception as e:
             logger.error(f"Error in CardSelect callback: {e}")
             logger.error(traceback.format_exc())
@@ -523,9 +529,18 @@ class Train(commands.Cog):
                         inline=False
                     )
                 
-                view = MoveSelectView(available_moves, user_id, card['_id'], player_name, current_level, move_index)
+                move_select = MoveSelect(
+                    available_moves,
+                    user_id,
+                    str(card['_id']),
+                    card['player_name'],
+                    current_level,
+                    move_index
+                )
+                view = View(timeout=60)
+                view.add_item(move_select)
                 await interaction.response.send_message(embed=embed, view=view)
-                view.message = await interaction.original_response()
+                move_select.message = await interaction.original_response()
                 logger.info(f"User {user_id} viewing move selection for {player_name}")
             else:
                 # If multiple cards, show selection menu
@@ -557,6 +572,74 @@ class Train(commands.Cog):
                 "An error occurred while processing your request. Please try again later.",
                 ephemeral=True
             )
+
+    # Before updating a card's moves, make sure the moves array exists and has proper structure
+    async def train_move(self, card_id, move_index, selected_move):
+        try:
+            # Find the user document first
+            user_data = await users_collection.find_one({"user_id": self.user_id})
+            if not user_data or "cards" not in user_data:
+                logger.error(f"User {self.user_id} not found or has no cards")
+                return False, "User not found or has no cards"
+            
+            # Find the card to update
+            card_index = None
+            for i, card in enumerate(user_data["cards"]):
+                if str(card.get("_id")) == str(card_id) or str(card.get("card_id")) == str(card_id):
+                    card_index = i
+                    break
+                
+            if card_index is None:
+                logger.error(f"Card {card_id} not found for user {self.user_id}")
+                return False, "Card not found"
+            
+            # Get the current card data
+            card = user_data["cards"][card_index]
+            
+            # Ensure the card has a moves array
+            if "moves" not in card or card["moves"] is None:
+                card["moves"] = [None] * 5
+            elif isinstance(card["moves"], list) and len(card["moves"]) < 5:
+                # Extend the array if it's too short
+                card["moves"].extend([None] * (5 - len(card["moves"])))
+
+            # Make sure the index is valid before assigning
+            if move_index < 0 or move_index >= len(card["moves"]):
+                logger.error(f"Invalid move index {move_index} for card {self.card_id}")
+                return False, "Invalid move index"
+
+            # Update the move
+            card["moves"][move_index] = selected_move
+            
+            # Update the card in the database
+            update_result = await users_collection.update_one(
+                {"user_id": self.user_id, "cards._id": card_id},
+                {"$set": {f"cards.$.moves.{move_index}": selected_move}}
+            )
+            
+            if update_result.modified_count == 0:
+                logger.error(f"Failed to update moves for card {card_id}")
+                return False, "Failed to update the card"
+            
+            logger.info(f"Successfully trained move for card {card_id}, move index {move_index}")
+
+            # After updating the card moves, also update selected_cards if this card is selected
+            if user_data.get("selected_cards"):
+                for i, selected_card in enumerate(user_data["selected_cards"]):
+                    if str(selected_card.get("_id")) == str(self.card_id):
+                        # Update the move in the selected card too
+                        await users_collection.update_one(
+                            {"user_id": self.user_id},
+                            {"$set": {f"selected_cards.{i}.moves": card["moves"]}}
+                        )
+                        logger.info(f"Updated moves in selected_cards for card {self.card_id}")
+                        break
+
+            return True, "Move successfully trained!"
+        except Exception as e:
+            logger.error(f"Error training move: {e}")
+            logger.error(traceback.format_exc())
+            return False, f"Error: {str(e)}"
 
 async def setup(bot):
     await bot.add_cog(Train(bot))

@@ -2,11 +2,19 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 from typing import Optional
-from config import users_collection
+from config import users_collection, check_rate_limit
 import logging
+import traceback
+import asyncio
+from functools import wraps
 
+# Set up logging with proper format
 logger = logging.getLogger(__name__)
 
+# Constants
+COMMAND_COOLDOWN = 3  # seconds between help command uses
+
+# Command information dictionary
 COMMAND_DETAILS = {
     "claim": {
         "description": "Claim a random WWE superstar card",
@@ -69,22 +77,89 @@ COMMAND_DETAILS = {
         "usage": "/battle [opponent]",
         "example": "/battle @user",
         "notes": "• Can challenge specific user or create open challenge\n• Uses selected cards\n• Winner determined by total attributes"
+    },
+    "train": {
+        "description": "Train a card to learn new moves",
+        "usage": "/train <player_name>",
+        "example": "/train John Cena",
+        "notes": "• Cards can learn moves at levels 30, 45, 60, 80, and 100\n• Each wrestler has unique signature moves\n• Moves cost 50,000 coins to learn"
+    },
+    "team": {
+        "description": "View your or another user's team",
+        "usage": "/team [user]",
+        "example": "/team @user",
+        "notes": "• Shows selected cards in your team\n• Displays card stats and move count\n• Shows team average overall rating"
+    },
+    "reset": {
+        "description": "Create a new account (new users only)",
+        "usage": "/reset",
+        "example": "/reset",
+        "notes": "• Can only be used once\n• Initializes your account with 0 balance"
     }
 }
+
+# Decorator for database operation retries
+def with_database_retry(max_retries=3, retry_delay=1.0):
+    def decorator(func):
+        @wraps(func)
+        async def wrapper(*args, **kwargs):
+            for attempt in range(max_retries):
+                try:
+                    return await func(*args, **kwargs)
+                except Exception as e:
+                    if attempt < max_retries - 1:
+                        logger.warning(f"Database operation failed, retrying ({attempt+1}/{max_retries}): {e}")
+                        await asyncio.sleep(retry_delay)
+                    else:
+                        logger.error(f"Database operation failed after {max_retries} attempts: {e}")
+                        logger.error(traceback.format_exc())
+                        raise
+        return wrapper
+    return decorator
+
+# Database service class
+class HelpDatabaseService:
+    @staticmethod
+    @with_database_retry()
+    async def get_user_data(user_id):
+        """Get user data with retry mechanism"""
+        return await users_collection.find_one({"user_id": user_id})
 
 class Help(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        # Command categories for organization
+        self.categories = {
+            "Card Management": ["claim", "stars", "buy", "sell", "select", "train"],
+            "Economy": ["balance", "slots", "lb"],
+            "Battle": ["battle", "team"],
+            "Utility": ["cooldown", "help", "reset"]
+        }
+
     @app_commands.command(name="help", description="Get help with bot commands")
     @app_commands.describe(command="Specific command to get help for")
     async def help(self, interaction: discord.Interaction, command: Optional[str] = None):
         try:
             user_id = str(interaction.user.id)
+            
+            # Check rate limit
+            if not await check_rate_limit(user_id, "help", 1, COMMAND_COOLDOWN):
+                await interaction.response.send_message(
+                    f"Please wait before using this command again.",
+                    ephemeral=True
+                )
+                logger.warning(f"Rate limit hit for user {user_id} on help command")
+                return
+                
             # Check if the user exists in the database
-            user_data = await users_collection.find_one({"user_id": user_id})
+            user_data = await HelpDatabaseService.get_user_data(user_id)
 
-            if not user_data:
-                await interaction.response.send_message("You don't have an account. Please use the `/reset` command to create one.", ephemeral=True)
+            if not user_data and command != "reset":
+                await interaction.response.send_message(
+                    "You don't have an account. Please use the `/reset` command to create one.",
+                    ephemeral=True
+                )
+                logger.info(f"User {user_id} attempted to use help without an account")
                 return
         
             if command:
@@ -95,6 +170,7 @@ class Help(commands.Cog):
                         f"Command '{command}' not found. Use `/help` to see all available commands.",
                         ephemeral=True
                     )
+                    logger.info(f"User {user_id} requested help for non-existent command: {command}")
                     return
                 
                 details = COMMAND_DETAILS[command]
@@ -110,6 +186,8 @@ class Help(commands.Cog):
                 embed.add_field(name="Example", value=f"`{details['example']}`", inline=False)
                 embed.add_field(name="Notes", value=details["notes"], inline=False)
                 
+                logger.info(f"User {user_id} viewed help for command: {command}")
+                
             else:
                 # Show all commands
                 embed = discord.Embed(
@@ -118,30 +196,36 @@ class Help(commands.Cog):
                     color=discord.Color.blue()
                 )
                 
-                # Group commands by category
-                categories = {
-                    "Card Management": ["claim", "stars", "buy", "sell", "select"],
-                    "Economy": ["balance", "slots", "lb"],
-                    "Battle": ["battle"],
-                    "Utility": ["cooldown", "help"]
-                }
-                
-                for category, commands in categories.items():
+                # Add commands by category
+                for category, cmd_list in self.categories.items():
                     command_list = []
-                    for cmd in commands:
+                    for cmd in cmd_list:
                         details = COMMAND_DETAILS.get(cmd, {})
-                        command_list.append(f"`/{cmd}` - {details.get('description', 'No description')}")
+                        if details:
+                            command_list.append(f"`/{cmd}` - {details.get('description', 'No description')}")
                     
-                    embed.add_field(
-                        name=f"📌 {category}",
-                        value="\n".join(command_list),
-                        inline=False
-                    )
+                    if command_list:
+                        embed.add_field(
+                            name=f"📌 {category}",
+                            value="\n".join(command_list),
+                            inline=False
+                        )
+                
+                # Add footer with tip
+                embed.set_footer(text="Tip: Use /help <command> to see detailed usage information")
+                
+                logger.info(f"User {user_id} viewed general help menu")
             
             await interaction.response.send_message(embed=embed)
+            
         except Exception as e:
             logger.error(f"Error in help command: {e}")
-            await interaction.response.send_message("An error occurred while showing the help menu. Please try again.", ephemeral=True)
+            logger.error(traceback.format_exc())
+            await interaction.response.send_message(
+                "An error occurred while showing the help menu. Please try again.",
+                ephemeral=True
+            )
 
 async def setup(bot):
-    await bot.add_cog(Help(bot)) 
+    await bot.add_cog(Help(bot))
+    logger.info("Help cog loaded successfully") 
