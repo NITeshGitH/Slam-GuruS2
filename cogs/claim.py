@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 # Constants
 CLAIM_COOLDOWN_HOURS = 1
-COMMAND_THROTTLE = 5  # seconds between claim command attempts
+COMMAND_THROTTLE = 5
 DEFAULT_CARD_MOVES = []
 
 # Decorator for database operation retries
@@ -119,11 +119,11 @@ class ClaimView(View):
             # Determine the next _id
             next_id = 0
             if existing_cards:
-                next_id = max(card.get("_id", 0) for card in existing_cards) + 1  # Increment from the highest existing _id
+                next_id = max(card.get("_id", 0) for card in existing_cards) + 1
 
             # Create a new card data dictionary with the unique _id
             new_card_data = {
-                "_id": next_id,  # Set the new _id
+                "_id": next_id,
                 "player_name": self.card["player_name"],
                 "ovr": self.card["ovr"],
                 "pow": self.card["pow"],
@@ -137,7 +137,7 @@ class ClaimView(View):
                 "card_type": self.card["card_type"],
                 "level": self.card.get("potential_level", self.get_weighted_random_level()),
                 "style": self.card["style"],
-                "moves": DEFAULT_CARD_MOVES  # Initialize empty moves array
+                "moves": DEFAULT_CARD_MOVES
             }
 
             success = await ClaimDatabaseService.add_card_to_user(user_id, new_card_data)
@@ -231,7 +231,7 @@ class ClaimView(View):
                     "card_type": self.card["card_type"],
                     "level": self.card.get("potential_level", self.get_weighted_random_level()),
                     "style": self.card["style"],
-                    "moves": DEFAULT_CARD_MOVES  # Initialize empty moves array
+                    "moves": DEFAULT_CARD_MOVES
                 }
 
                 success = await ClaimDatabaseService.add_card_to_user(user_id, new_card_data)
@@ -358,7 +358,7 @@ class Claim(commands.Cog):
             logger.error(traceback.format_exc())
             return None
 
-    @app_commands.command(name="claim", description="Claim a card")
+    @app_commands.command(name="claim", description="Get a new player for your stars")
     async def claim(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
         
@@ -472,7 +472,6 @@ class Claim(commands.Cog):
                         ephemeral=True
                     )
                 except:
-                    # Last resort if all else fails
                     pass
 
 async def setup(bot):

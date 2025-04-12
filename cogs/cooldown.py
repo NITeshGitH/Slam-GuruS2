@@ -12,9 +12,9 @@ from functools import wraps
 logger = logging.getLogger(__name__)
 
 # Constants
-COMMAND_COOLDOWN = 3  # seconds between cooldown command uses
-CLAIM_COOLDOWN_HOURS = 1  # hours between claim commands
-SLOTS_COOLDOWN_MINUTES = 30  # minutes between slots commands
+COMMAND_COOLDOWN = 3
+CLAIM_COOLDOWN_HOURS = 1
+SLOTS_COOLDOWN_MINUTES = 30
 
 # Decorator for database operation retries
 def with_database_retry(max_retries=3, retry_delay=1.0):
@@ -88,7 +88,7 @@ class Cooldown(commands.Cog):
             current_time = datetime.now()
             
             embed = discord.Embed(
-                title="`⏳` Your Cooldowns",
+                title="`⏳` Cooldowns",
                 color=discord.Color.blue()
             )
             
@@ -155,8 +155,6 @@ class Cooldown(commands.Cog):
                     value="`❓ Status unknown`",
                     inline=False
                 )
-            
-            # Additional help text
             embed.set_footer(text=f"Owner: {target_user.display_name}", icon_url=target_user.display_avatar.url)
             
             await interaction.followup.send(embed=embed)
@@ -179,7 +177,7 @@ class Cooldown(commands.Cog):
                         ephemeral=True
                     )
                 except:
-                    pass  # Last resort if all else fails
+                    pass
 
 async def setup(bot):
     await bot.add_cog(Cooldown(bot))

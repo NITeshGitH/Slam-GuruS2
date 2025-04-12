@@ -12,8 +12,8 @@ from views.buy_view import BuyCardView, MultipleCardBuyView
 logger = logging.getLogger(__name__)
 
 # Constants
-COMMAND_COOLDOWN = 10  # seconds between buy command uses
-CARD_CACHE_DURATION = 600  # cache cards for 10 minutes
+COMMAND_COOLDOWN = 10
+CARD_CACHE_DURATION = 600
 
 # Decorator for database operation retries
 def with_database_retry(max_retries=3, retry_delay=1.0):
@@ -188,7 +188,7 @@ class Buy(commands.Cog):
                         ephemeral=True
                     )
                 except:
-                    pass  # Last resort if all else fails
+                    pass
                     
             # Ensure user is removed from active transactions in case of error
             if user_id in active_buy_transactions:
@@ -274,7 +274,7 @@ class Buy(commands.Cog):
                 ownership_status = " (Already owned)" if selected_card.get("already_owns", False) else ""
                 embed.add_field(
                     name=f"Card {i} ({selected_card['card_type']}){ownership_status}",
-                    value=f"Buying Price: {selected_card['value']:,} <:wcoin:1345744175068352543>\n"
+                    value=f"Price: {selected_card['value']:,} <:wcoin:1345744175068352543>\n"
                             f"Ovr: {selected_card['ovr']}\n"
                             f"Total Attributes: {selected_card['total_attribute']}",
                     inline=True

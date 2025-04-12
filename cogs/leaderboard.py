@@ -98,13 +98,13 @@ class Leaderboard(commands.Cog):
                     return self.cached_leaderboard
                 return []
 
-    @app_commands.command(name="lb", description="Show the balance leaderboard")
+    @app_commands.command(name="leaderboard balance", description="Show the balance leaderboard")
     async def leaderboard(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
         
         try:
             # Check rate limit
-            if not await check_rate_limit(user_id, "lb", 1, COMMAND_COOLDOWN):
+            if not await check_rate_limit(user_id, "leaderboard balance", 1, COMMAND_COOLDOWN):
                 await interaction.response.send_message(
                     f"Please wait before using this command again.",
                     ephemeral=True

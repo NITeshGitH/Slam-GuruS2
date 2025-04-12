@@ -13,10 +13,10 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 # Constants
-COMMAND_COOLDOWN = 5  # seconds between battle commands
-BATTLE_TIMEOUT = 60.0  # seconds for battle confirmation timeout
-MOVE_SELECT_TIMEOUT = 30.0  # seconds for move selection timeout
-CARD_SELECT_TIMEOUT = 60.0  # seconds for card selection timeout
+COMMAND_COOLDOWN = 5
+BATTLE_TIMEOUT = 60.0
+MOVE_SELECT_TIMEOUT = 30.0
+CARD_SELECT_TIMEOUT = 60.0
 
 # Style advantages mapping
 STYLE_ADVANTAGE = {
@@ -139,7 +139,6 @@ class MoveSelectView(View):
                     disabled=True
                 )
                 self.add_item(move_select)
-                logger.warning(f"No available moves for user {user_id} due to cooldowns")
         except Exception as e:
             logger.error(f"Error creating move select view: {e}")
             logger.error(traceback.format_exc())
@@ -231,7 +230,15 @@ class ConfirmBattleView(View):
                 return
             
             self.accepted = True
-            await interaction.response.edit_message(content="Challenge accepted! Starting the match...", view=None)
+            
+            # Update with an embed instead of plain text
+            accepted_embed = discord.Embed(
+                title="Challenge Accepted!",
+                description="Get ready for battle...",
+                color=discord.Color.green()
+            )
+            await interaction.response.edit_message(embed=accepted_embed, view=None)
+            
             logger.info(f"Battle accepted: Challenger {self.challenger_id}, Opponent {self.opponent_id}")
             self.stop()
         except Exception as e:
@@ -252,7 +259,14 @@ class ConfirmBattleView(View):
                 logger.warning(f"User {interaction.user.id} attempted to decline a battle meant for {self.opponent_id}")
                 return
             
-            await interaction.response.edit_message(content="Challenge declined!", view=None)
+            # Update with an embed instead of plain text
+            declined_embed = discord.Embed(
+                title="Challenge Declined",
+                description="Maybe next time...",
+                color=discord.Color.red()
+            )
+            await interaction.response.edit_message(embed=declined_embed, view=None)
+            
             logger.info(f"Battle declined: Challenger {self.challenger_id}, Opponent {self.opponent_id}")
             self.stop()
         except Exception as e:
@@ -269,7 +283,12 @@ class ConfirmBattleView(View):
     async def on_timeout(self):
         try:
             if self.message:
-                await self.message.edit(content="Challenge timed out! The opponent didn't respond in time.", view=None)
+                timeout_embed = discord.Embed(
+                    title="Challenge Timed Out",
+                    description="The opponent didn't respond in time.",
+                    color=discord.Color.dark_gray()
+                )
+                await self.message.edit(embed=timeout_embed, view=None)
                 logger.info(f"Battle request timed out: Challenger {self.challenger_id}, Opponent {self.opponent_id}")
         except Exception as e:
             logger.error(f"Error in battle confirmation timeout: {e}")
@@ -380,10 +399,96 @@ class CardSelectView(View):
             logger.error(f"Error in card select timeout: {e}")
             logger.error(traceback.format_exc())
 
+class OpenChallengeView(View):
+    def __init__(self, bot, challenger_id, interaction):
+        super().__init__(timeout=60)
+        self.bot = bot
+        self.challenger_id = challenger_id
+        self.interaction = interaction
+        self.accepted_by = None
+        self.accepted_by_user = None
+        self.opponent_data = None
+        self.message = None
+        
+        # Add accept button
+        accept_button = Button(style=discord.ButtonStyle.gray, label="Accept", emoji="<:claim:1345629396215791616>", custom_id="confirm")
+        accept_button.callback = self.confirm_callback
+        self.add_item(accept_button)
+    
+    async def confirm_callback(self, interaction: discord.Interaction):
+        try:
+            # Prevent challenger from accepting their own challenge
+            if str(interaction.user.id) == self.challenger_id:
+                await interaction.response.send_message("You can't accept your own challenge!", ephemeral=True)
+                logger.warning(f"User {interaction.user.id} attempted to accept their own challenge")
+                return
+                
+            # Check if opponent is a bot
+            if interaction.user.bot:
+                await interaction.response.send_message("Bots can't accept challenges!", ephemeral=True)
+                logger.warning(f"Bot {interaction.user.id} attempted to accept a challenge")
+                return
+            
+            # Check if already accepted
+            if self.accepted_by:
+                await interaction.response.send_message("This challenge has already been accepted by someone else!", ephemeral=True)
+                return
+            
+            await interaction.response.defer(ephemeral=True)
+            
+            # Check if user has account and team
+            opponent_data = await GameplayDatabaseService.get_user_data(str(interaction.user.id))
+            
+            if not opponent_data:
+                await interaction.followup.send("You don't have an account yet!", ephemeral=True)
+                return
+                
+            opponent_team = opponent_data.get("selected_cards", [])
+            
+            if not opponent_team:
+                await interaction.followup.send("You need to set up your team first! Use the `/select` command to select your wrestlers.", ephemeral=True)
+                return
+            
+            # Store the acceptance
+            self.accepted_by = str(interaction.user.id)
+            self.accepted_by_user = interaction.user
+            self.opponent_data = opponent_data
+            
+            # Update the challenge message
+            challenge_embed = discord.Embed(
+                title="🔥 CHALLENGE ACCEPTED 🔥",
+                description=f"{interaction.user.mention} has accepted {self.interaction.user.mention}'s challenge!\nThe battle will begin shortly.",
+                color=discord.Color.green()
+            )
+            
+            await self.message.edit(embed=challenge_embed, view=None)
+            await interaction.followup.send("You've accepted the challenge! Get ready for battle.", ephemeral=True)
+            
+            self.stop()
+            logger.info(f"Open battle challenge accepted: Challenger {self.challenger_id}, Opponent {interaction.user.id}")
+        except Exception as e:
+            logger.error(f"Error in challenge acceptance: {e}")
+            logger.error(traceback.format_exc())
+            await interaction.followup.send("An error occurred while accepting the challenge. Please try again.", ephemeral=True)
+
+    async def on_timeout(self):
+        try:
+            if self.message:
+                expired_embed = discord.Embed(
+                    title="⏱️ CHALLENGE EXPIRED ⏱️",
+                    description="This open challenge has expired with no takers.",
+                    color=discord.Color.dark_gray()
+                )
+                await self.message.edit(embed=expired_embed, view=None)
+                logger.info(f"Open battle challenge by {self.challenger_id} timed out without acceptance")
+        except Exception as e:
+            logger.error(f"Error in open challenge timeout: {e}")
+            logger.error(traceback.format_exc())
+
 class GamePlay(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.active_battles = {}  # Store active battles by channel_id
+        self.active_battles = {}
         logger.info("GamePlay cog initialized")
         
     # Helper function: Calculate damage
@@ -459,11 +564,10 @@ class GamePlay(commands.Cog):
         except Exception as e:
             logger.error(f"Error calculating damage: {e}")
             logger.error(traceback.format_exc())
-            # Return a default damage value to prevent battle from breaking
             return 50, None, False
         
-    @app_commands.command(name="battle", description="Challenge another player to a wrestling match")
-    async def battle(self, interaction: discord.Interaction, opponent: discord.Member):
+    @app_commands.command(name="battle", description="Challenge another player or create an open challenge")
+    async def battle(self, interaction: discord.Interaction, opponent: discord.User = None):
         user_id = str(interaction.user.id)
         
         try:
@@ -473,82 +577,132 @@ class GamePlay(commands.Cog):
                 logger.warning(f"Battle attempted in channel {interaction.channel_id} where battle is already active")
                 return
                 
-            # Prevent self-battles
-            if opponent.id == interaction.user.id:
-                await interaction.response.send_message("You can't battle yourself!", ephemeral=True)
-                logger.warning(f"User {user_id} attempted to battle themselves")
-                return
-                
-            # Check if opponent is a bot
-            if opponent.bot:
-                await interaction.response.send_message("You can't battle a bot!", ephemeral=True)
-                logger.warning(f"User {user_id} attempted to battle a bot")
-                return
-                
-            # We need to respond to the interaction first before making async DB calls
-            # This prevents the "Unknown interaction" error
+            # If opponent is specified, check if it's a valid opponent
+            if opponent:
+                # Prevent self-battles
+                if opponent.id == interaction.user.id:
+                    await interaction.response.send_message("You can't battle yourself!", ephemeral=True)
+                    logger.warning(f"User {user_id} attempted to battle themselves")
+                    return
+                    
+                # Check if opponent is a bot
+                if opponent.bot:
+                    await interaction.response.send_message("You can't battle a bot!", ephemeral=True)
+                    logger.warning(f"User {user_id} attempted to battle a bot")
+                    return
+                    
             await interaction.response.defer(thinking=True)
             
-            try:
-                # Fetch both players' data from DB with retry mechanism
-                challenger_data = await GameplayDatabaseService.get_user_data(user_id)
-                opponent_data = await GameplayDatabaseService.get_user_data(str(opponent.id))
-            except Exception as e:
-                logger.error(f"Database error fetching user data for battle: {e}")
-                logger.error(traceback.format_exc())
-                await interaction.followup.send("An error occurred while retrieving player data. Please try again later.")
-                return
+            # Fetch challenger data from DB with retry mechanism
+            challenger_data = await GameplayDatabaseService.get_user_data(user_id)
             
-            # Check if users have data
+            # Check if user has data
             if not challenger_data:
                 await interaction.followup.send("You don't have an account yet!")
                 logger.info(f"User {user_id} attempted to battle without an account")
                 return
-                
-            if not opponent_data:
-                await interaction.followup.send(f"{opponent.display_name} doesn't have an account yet!")
-                logger.info(f"User {user_id} attempted to battle opponent {opponent.id} who has no account")
-                return
             
-            # Check if users have selected their team
+            # Check if challenger has selected their team
             challenger_team = challenger_data.get("selected_cards", [])
-            opponent_team = opponent_data.get("selected_cards", [])
             
             if not challenger_team:
                 await interaction.followup.send("You need to set up your team first! Use the `/select` command to select your wrestlers.")
                 logger.info(f"User {user_id} attempted to battle without a team setup")
                 return
-                
-            if not opponent_team:
-                await interaction.followup.send(f"{opponent.display_name} hasn't set up their team yet! They need to use the `/select` command first.")
-                logger.info(f"User {user_id} attempted to battle opponent {opponent.id} who has no team setup")
-                return
             
-            # Ask opponent to accept the challenge - using followup since we already deferred
-            try:
-                confirm_view = ConfirmBattleView(user_id, str(opponent.id))
-                challenge_msg = await interaction.followup.send(
-                    f"{opponent.mention}, {interaction.user.display_name} challenges you to a wrestling match! Do you accept?",
-                    view=confirm_view
-                )
-                confirm_view.message = challenge_msg
-                logger.info(f"Battle challenge sent: Challenger {user_id}, Opponent {opponent.id}")
-                
-                # Wait for opponent's response
-                await confirm_view.wait()
-                
-                if not confirm_view.accepted:
-                    logger.info(f"Battle challenge not accepted: Challenger {user_id}, Opponent {opponent.id}")
+            # Handle direct challenge if opponent is specified
+            if opponent:
+                try:
+                    # Fetch opponent data from DB
+                    opponent_data = await GameplayDatabaseService.get_user_data(str(opponent.id))
+                    
+                    if not opponent_data:
+                        await interaction.followup.send(f"{opponent.display_name} doesn't have an account yet!")
+                        logger.info(f"User {user_id} attempted to battle opponent {opponent.id} who has no account")
+                        return
+                    
+                    # Check if opponent has selected their team
+                    opponent_team = opponent_data.get("selected_cards", [])
+                    
+                    if not opponent_team:
+                        await interaction.followup.send(f"{opponent.display_name} hasn't set up their team yet! They need to use the `/select` command first.")
+                        logger.info(f"User {user_id} attempted to battle opponent {opponent.id} who has no team setup")
+                        return
+                    
+                    # Direct challenge flow
+                    confirm_view = ConfirmBattleView(user_id, str(opponent.id))
+                    
+                    # Create a nice-looking challenge embed
+                    challenge_embed = discord.Embed(
+                        title="💥 BATTLE TIME 💥",
+                        description=f"{interaction.user.display_name} challenges {opponent.display_name} to a wrestling match!",
+                        color=discord.Color.gold()
+                    )
+                    
+                    challenge_embed.set_footer(text="Challenge expires in 60 seconds")
+                    
+                    # Send with a mention line above to ensure notification
+                    challenge_msg = await interaction.followup.send(
+                        f"{opponent.mention}, you've been challenged to a wrestling match!",
+                        embed=challenge_embed,
+                        view=confirm_view
+                    )
+                    confirm_view.message = challenge_msg
+                    logger.info(f"Battle challenge sent: Challenger {user_id}, Opponent {opponent.id}")
+                    
+                    # Wait for opponent's response
+                    await confirm_view.wait()
+                    
+                    if not confirm_view.accepted:
+                        logger.info(f"Battle challenge not accepted: Challenger {user_id}, Opponent {opponent.id}")
+                        return
+                except Exception as e:
+                    logger.error(f"Error in direct battle challenge: {e}")
+                    logger.error(traceback.format_exc())
+                    await interaction.followup.send("An error occurred while setting up the direct challenge. Please try again later.")
                     return
-            except Exception as e:
-                logger.error(f"Error in battle confirmation process: {e}")
-                logger.error(traceback.format_exc())
-                await interaction.followup.send("An error occurred while setting up the battle. Please try again later.")
-                return
                 
+            # Handle open challenge if no opponent specified
+            else:
+                try:
+                    # Create an open challenge view
+                    open_challenge_view = OpenChallengeView(self.bot, user_id, interaction)
+                    
+                    challenge_embed = discord.Embed(
+                        title="🔥 OPEN CHALLENGE 🔥",
+                        description=f"{interaction.user.mention} has issued an open challenge!",
+                        color=discord.Color.red()
+                    )
+                    challenge_embed.set_footer(text="Challenge expires in 60 seconds")
+                    
+                    # Send open challenge message
+                    challenge_msg = await interaction.followup.send(embed=challenge_embed, view=open_challenge_view)
+                    open_challenge_view.message = challenge_msg
+                    logger.info(f"Open battle challenge created by {user_id}")
+                    
+                    # Wait for someone to accept
+                    await open_challenge_view.wait()
+                    
+                    if not open_challenge_view.accepted_by:
+                        await interaction.followup.send("Challenge expired! No one accepted the open challenge.")
+                        logger.info(f"Open battle challenge by {user_id} expired without acceptance")
+                        return
+                    
+                    # Set opponent based on who accepted
+                    opponent = open_challenge_view.accepted_by_user
+                    opponent_data = open_challenge_view.opponent_data
+                    opponent_team = opponent_data.get("selected_cards", [])
+                    
+                    logger.info(f"Open battle challenge by {user_id} accepted by {open_challenge_view.accepted_by}")
+                except Exception as e:
+                    logger.error(f"Error in open battle challenge: {e}")
+                    logger.error(traceback.format_exc())
+                    await interaction.followup.send("An error occurred while setting up the open challenge. Please try again later.")
+                    return
+            
             # Mark this channel as having an active battle
             self.active_battles[interaction.channel_id] = True
-            logger.info(f"Starting battle in channel {interaction.channel_id}: Challenger {user_id}, Opponent {opponent.id}")
+            logger.info(f"Starting battle in channel {interaction.channel_id}")
             
             try:
                 # Let challenger select a card from their team
@@ -917,8 +1071,8 @@ class GamePlay(commands.Cog):
                         challenger_hp -= opponent_damage
                         
                         # Reduce stamina
-                        challenger_stamina = max(0, challenger_stamina - random.randint(20, 30))
-                        opponent_stamina = max(0, opponent_stamina - random.randint(20, 30))
+                        challenger_stamina = max(0, challenger_stamina - random.randint(2, 20))
+                        opponent_stamina = max(0, opponent_stamina - random.randint(2, 20))
                         
                         # Create result embed
                         result_embed = discord.Embed(title=f"Round {round_num} Results", color=discord.Color.blue())

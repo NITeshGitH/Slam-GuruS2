@@ -36,10 +36,10 @@ COMMAND_DETAILS = {
         "example": "/slots 3000",
         "notes": "• Bet range: 1-3,000 coins\n• Different symbols have different multipliers\n• Match 3 symbols for full multiplier\n• Match 2 symbols for half multiplier"
     },
-    "lb": {
+    "leaderboard balance": {
         "description": "Show the balance leaderboard",
-        "usage": "/lb",
-        "example": "/lb",
+        "usage": "/leaderboard balance",
+        "example": "/leaderboard balance",
         "notes": "• Shows top 10 richest players\n• Shows your rank if not in top 10"
     },
     "cooldown": {
@@ -131,7 +131,7 @@ class Help(commands.Cog):
         # Command categories for organization
         self.categories = {
             "Card Management": ["claim", "stars", "buy", "sell", "select", "train"],
-            "Economy": ["balance", "slots", "lb"],
+            "Economy": ["balance", "slots", "leaderboard balance"],
             "Battle": ["battle", "team"],
             "Utility": ["cooldown", "help", "reset"]
         }

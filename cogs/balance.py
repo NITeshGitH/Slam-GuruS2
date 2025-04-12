@@ -11,7 +11,7 @@ from functools import wraps
 logger = logging.getLogger(__name__)
 
 # Constants
-COMMAND_COOLDOWN = 5  # 5 seconds between balance checks
+COMMAND_COOLDOWN = 5
 
 # Decorator for database operation retries
 def with_database_retry(max_retries=3, retry_delay=1.0):

@@ -1,7 +1,6 @@
 import discord
 from discord.ui import Button, View, Select
 from config import users_collection, active_buy_transactions
-from bson import ObjectId  # Import ObjectId for generating unique IDs
 
 class BuyCardView(View):
     def __init__(self, card_data, user_balance, user_id):
@@ -11,16 +10,12 @@ class BuyCardView(View):
         self.user_id = user_id
         self.purchased = False
         self.cancelled = False
-        
-        # Replace default buttons with custom emoji buttons
         self.clear_items()
         
-        # Add buy button with claim emoji
         buy_button = Button(style=discord.ButtonStyle.gray, label="Buy", emoji="<:claim:1345629396215791616>", row=0)
         buy_button.callback = self.buy_button_callback
         self.add_item(buy_button)
         
-        # Add cancel button with sell emoji
         cancel_button = Button(style=discord.ButtonStyle.gray, label="Cancel", emoji="<:sell:1345627441351360574>", row=0)
         cancel_button.callback = self.cancel_button_callback
         self.add_item(cancel_button)
@@ -52,7 +47,6 @@ class BuyCardView(View):
                 )
                 return
 
-            # Update user's balance and add card to collection
             new_balance = current_balance - self.card_data["value"]
             
             # Get the next unique ID for the new card
@@ -62,13 +56,13 @@ class BuyCardView(View):
                 next_id = max(int(card.get("_id", 0)) for card in user_cards) + 1
             
             # Create new card with unique ID at the top of the document
-            new_card = {"_id": next_id}  # Start with _id field
+            new_card = {"_id": next_id}
             # Add the rest of the fields from card_data
             for key, value in self.card_data.items():
-                if key != "_id":  # Skip _id if it exists in original data
+                if key != "_id":
                     new_card[key] = value
             new_card["level"] = 0
-            new_card["moves"] = []  # Initialize empty moves array
+            new_card["moves"] = []
             
             # Update user's data
             await users_collection.update_one(
