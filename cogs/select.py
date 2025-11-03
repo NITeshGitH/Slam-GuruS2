@@ -4,16 +4,17 @@ from discord import app_commands
 from config import users_collection, cards_collection, check_rate_limit
 import logging
 import traceback
+from utilss.checks import check_maintenance
 import asyncio
 from functools import wraps
-
+from typing import Optional
 # Set up logging with proper format
 logger = logging.getLogger(__name__)
 
 # Constants
-COMMAND_COOLDOWN = 15  # seconds between select command uses
-SELECTION_TIMEOUT = 60  # seconds before selection view times out
-MAX_SELECTED_CARDS = 3  # maximum number of cards that can be selected
+COMMAND_COOLDOWN = 15
+SELECTION_TIMEOUT = 60
+MAX_SELECTED_CARDS = 3
 
 # Decorator for database operation retries
 def with_database_retry(max_retries=3, retry_delay=1.0):
@@ -92,8 +93,8 @@ class CardSelectView(discord.ui.View):
         )
         self.select_dropdown.callback = self.select_callback
         self.add_item(self.select_dropdown)
-        
-        self.message = None
+
+        self.message: Optional[discord.Message] = None
     
     async def select_callback(self, interaction: discord.Interaction):
         try:
@@ -141,8 +142,8 @@ class CardSelectView(discord.ui.View):
                 try:
                     # Filter out already selected cards
                     next_available_cards = [
-                        card for card in self.user_cards 
-                        if card.get('player_name') not in {c.get('player_name') for c in self.selected_cards}
+                        card for card in self.user_cards
+                        if card.get('_id') not in {c.get('_id') for c in self.selected_cards}
                     ]
                     
                     # Create new view for next selection
@@ -254,6 +255,7 @@ class Select(commands.Cog):
                 return []
 
     @app_commands.command(name="select", description=f"Select up to {MAX_SELECTED_CARDS} cards for battles")
+    @check_maintenance()
     async def select(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
         
@@ -347,7 +349,7 @@ class Select(commands.Cog):
                         ephemeral=True
                     )
                 except:
-                    pass  # Last resort if all else fails
+                    pass
 
 async def setup(bot):
     await bot.add_cog(Select(bot))

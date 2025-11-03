@@ -1,6 +1,7 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
+from utilss.checks import check_maintenance
 import logging
 import traceback
 import asyncio
@@ -87,7 +88,8 @@ class Buy(commands.Cog):
                 return []
             
     @app_commands.command(name="buy", description="Buy a WWE superstar card")
-    async def buy(self, interaction: discord.Interaction, player_name: str):
+    @check_maintenance()
+    async def buy(self, interaction: discord.Interaction, player: str):
         user_id = str(interaction.user.id)
         
         try:
@@ -125,7 +127,7 @@ class Buy(commands.Cog):
             
             # Add user to active transactions
             active_buy_transactions.add(user_id)
-            logger.info(f"User {user_id} started buy transaction for player: {player_name}")
+            logger.info(f"User {user_id} started buy transaction for player: {player}")
 
             try:
                 # Fetch cards from cache or MongoDB
@@ -139,19 +141,19 @@ class Buy(commands.Cog):
                     logger.warning("Buy command returned empty cards list")
                     return
                     
-                # Find all cards with matching player name (case insensitive)
+                # Find all cards that partially match player name (case insensitive)
                 matching_cards = [
                     selected_card for selected_card in cards 
-                    if selected_card['player_name'].lower() == player_name.lower()
+                    if player.lower() in selected_card['player_name'].lower()
                 ]
                 
                 if not matching_cards:
                     active_buy_transactions.remove(user_id)
                     await interaction.followup.send(
-                        f"No cards found with the name '{player_name}'!",
+                        f"No cards found matching '{player}'!",
                         ephemeral=True
                     )
-                    logger.info(f"User {user_id} searched for non-existent card: {player_name}")
+                    logger.info(f"User {user_id} searched for non-existent card: {player}")
                     return
                 
                 # Get user's current cards
@@ -160,7 +162,7 @@ class Buy(commands.Cog):
                 if len(matching_cards) == 1:
                     await self.handle_single_card_purchase(interaction, matching_cards[0], user_cards, user_data, user_id)
                 else:
-                    await self.handle_multiple_card_purchase(interaction, matching_cards, user_cards, user_data, user_id, player_name)
+                    await self.handle_multiple_card_purchase(interaction, matching_cards, user_cards, user_data, user_id, player)
                    
             except Exception as e:
                 if user_id in active_buy_transactions:
@@ -206,15 +208,8 @@ class Buy(commands.Cog):
                     already_owns = True
                     break
             
-            # Check if user has enough balance
-            if user_data.get("balance", 0) < selected_card["value"]:
-                active_buy_transactions.remove(user_id)
-                await interaction.followup.send(
-                    f"You don't have enough coins to buy this card! You need {selected_card['value']:,} <:wcoin:1345744175068352543>",
-                    ephemeral=True
-                )
-                logger.info(f"User {user_id} has insufficient balance for card: {selected_card['player_name']} ({selected_card['card_type']})")
-                return
+            user_balance = user_data.get("balance", 0)
+            insufficient_balance = user_balance < selected_card["value"]
             
             embed = discord.Embed(
                 description=f"**Price**: `{selected_card['value']:,}` <:wcoin:1345744175068352543>",
@@ -227,20 +222,26 @@ class Buy(commands.Cog):
             
             if already_owns:
                 embed.set_footer(text="⭐ Player is already exist in stars")
-                # Create disabled view
+                # Create empty view instead of None
                 view = discord.ui.View()
-                buy_button = discord.ui.Button(style=discord.ButtonStyle.gray, label="Buy", emoji="<:claim:1345629396215791616>", disabled=True)
-                cancel_button = discord.ui.Button(style=discord.ButtonStyle.gray, label="Cancel", emoji="<:sell:1345627441351360574>", disabled=True)
-                view.add_item(buy_button)
-                view.add_item(cancel_button)
-                active_buy_transactions.remove(user_id)
+                # Already remove from active transactions
+                if user_id in active_buy_transactions:
+                    active_buy_transactions.remove(user_id)
                 logger.info(f"User {user_id} already owns card: {selected_card['player_name']} ({selected_card['card_type']})")
+            elif insufficient_balance:
+                embed.set_footer(text=f"⚠️ Insufficient balance! You need {selected_card['value'] - user_balance:,} more coins.")
+                # Create empty view instead of None
+                view = discord.ui.View()
+                # Already remove from active transactions
+                if user_id in active_buy_transactions:
+                    active_buy_transactions.remove(user_id)
+                logger.info(f"User {user_id} has insufficient balance for card: {selected_card['player_name']} ({selected_card['card_type']})")
             else:
                 view = BuyCardView(selected_card, user_data.get("balance", 0), user_id)
                 logger.info(f"Presenting buy option to user {user_id} for card: {selected_card['player_name']} ({selected_card['card_type']})")
             
             message = await interaction.followup.send(embed=embed, view=view)
-            if not already_owns:
+            if isinstance(view, BuyCardView):
                 view.message = message
         except Exception as e:
             if user_id in active_buy_transactions:
@@ -252,38 +253,34 @@ class Buy(commands.Cog):
                 ephemeral=True
             )
 
-    async def handle_multiple_card_purchase(self, interaction, matching_cards, user_cards, user_data, user_id, player_name):
-        """Handle purchase flow for multiple matching cards"""
+    async def handle_multiple_card_purchase(self, interaction, matching_cards, user_cards, user_data, user_id, player):
+        """Handle multiple matching cards by showing a list of names"""
         try:
-            # Check if user already owns any of the matching cards
+            # Create a list of unique player names from the matching cards
+            unique_players = []
             for card in matching_cards:
-                card["already_owns"] = False
-                for user_card in user_cards:
-                    if (user_card["player_name"].lower() == card["player_name"].lower() and 
-                        user_card["card_type"] == card["card_type"]):
-                        card["already_owns"] = True
-                        break
+                player_full_name = f"{card['player_name']} ({card['card_type']})"
+                if player_full_name not in unique_players:
+                    unique_players.append(player_full_name)
             
+            # Create the embed with the list of names
             embed = discord.Embed(
-                title=f"Multiple {player_name} Cards Found",
-                description="Please select which card you want to buy. You have 60 seconds to make your selection.",
+                title="Multiple players found",
+                description="Use command with full name:",
                 color=discord.Color.blue()
             )
             
-            for i, selected_card in enumerate(matching_cards, 1):
-                ownership_status = " (Already owned)" if selected_card.get("already_owns", False) else ""
-                embed.add_field(
-                    name=f"Card {i} ({selected_card['card_type']}){ownership_status}",
-                    value=f"Price: {selected_card['value']:,} <:wcoin:1345744175068352543>\n"
-                            f"Ovr: {selected_card['ovr']}\n"
-                            f"Total Attributes: {selected_card['total_attribute']}",
-                    inline=True
-                )
+            # Add bullet points for each player
+            players_list = "\n".join([f"- {player}" for player in unique_players])
+            embed.description = f"```yaml\n{players_list}\n```"
             
-            view = MultipleCardBuyView(matching_cards, user_data.get("balance", 0), user_id, user_cards)
-            message = await interaction.followup.send(embed=embed, view=view)
-            view.message = message
-            logger.info(f"Presenting multiple card options to user {user_id} for player: {player_name}")
+            # Remove user from active transactions since we're not proceeding with purchase
+            if user_id in active_buy_transactions:
+                active_buy_transactions.remove(user_id)
+            
+            await interaction.followup.send(embed=embed)
+            logger.info(f"User {user_id} was shown multiple card options for player: {player}")
+            
         except Exception as e:
             if user_id in active_buy_transactions:
                 active_buy_transactions.remove(user_id)
@@ -297,4 +294,3 @@ class Buy(commands.Cog):
 async def setup(bot):
     await bot.add_cog(Buy(bot))
     logger.info("Buy cog loaded successfully")
-

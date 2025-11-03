@@ -6,12 +6,13 @@ import logging
 import traceback
 import asyncio
 from functools import wraps
+from typing import Optional
 
 # Set up logging with proper format
 logger = logging.getLogger(__name__)
 
 # Constants
-COMMAND_COOLDOWN = 5  # seconds between team command uses
+COMMAND_COOLDOWN = 5
 
 # Decorator for database operation retries
 def with_database_retry(max_retries=3, retry_delay=1.0):
@@ -45,7 +46,7 @@ class Team(commands.Cog):
         self.bot = bot
 
     @app_commands.command(name="team", description="Show your selected team of WWE superstar cards")
-    async def team(self, interaction: discord.Interaction, user: discord.User = None):
+    async def team(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         try:
             requesting_user_id = str(interaction.user.id)
             
@@ -78,8 +79,14 @@ class Team(commands.Cog):
             selected_cards = user_data.get("selected_cards", None)
 
             # Create an embed to show the selected team
+            # Sort the selected cards by OVR in descending order if they exist
+            sorted_cards = sorted(selected_cards, key=lambda x: x.get('ovr', 0), reverse=True) if selected_cards else []
+            
+            # Calculate team average OVR
+            team_ovr = int(sum(card.get('ovr', 0) for card in sorted_cards) / 3) if sorted_cards else 0
+            
             embed = discord.Embed(
-                title=f"{target_user.display_name}'s Team",
+                title=f"`{target_user.name}'s Team | OVR:{team_ovr}`" if sorted_cards else f"`{target_user.name}'s Team`",
                 color=discord.Color.blue()
             )
 
@@ -87,19 +94,7 @@ class Team(commands.Cog):
                 embed.description = "No cards selected. Use the `/select` command to build a team."
                 logger.info(f"User {target_user_id} has no cards selected in team")
             else:
-                # Sort the selected cards by OVR in descending order
-                sorted_cards = sorted(selected_cards, key=lambda x: x.get('ovr', 0), reverse=True)
-
-                # Calculate team average OVR
-                if sorted_cards:
-                    team_ovr = sum(card.get('ovr', 0) for card in sorted_cards) / len(sorted_cards)
-                    embed.add_field(
-                        name="Team OVR",
-                        value=f"{team_ovr:.2f}",
-                        inline=False
-                    )
-
-                # If there are selected cards, display their details
+                
                 for i, card in enumerate(sorted_cards):
                     # Get card level and moves count for additional info
                     level = card.get('level', 0)
@@ -107,7 +102,7 @@ class Team(commands.Cog):
                     
                     embed.add_field(
                         name=f"{i+1}. {card.get('player_name', 'Unknown')}",
-                        value=f"OVR: **{card.get('ovr', 0)}** | Level: **{level}** | Moves: **{moves_count}/5**\nStyle: **{card.get('style', 'Unknown')}** | Type: **{card.get('card_type', 'Unknown')}**",
+                        value=f"```yaml\nOVR: {card.get('ovr', 0)} | Level: {level} | Moves: {moves_count}/5\nStyle: {card.get('style', 'Unknown')} | Type: {card.get('card_type', 'Unknown')}```",
                         inline=False
                     )
 

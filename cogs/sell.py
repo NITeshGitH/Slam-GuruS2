@@ -42,7 +42,7 @@ class SellDatabaseService:
     async def get_user_data(user_id):
         """Get user data with retry mechanism"""
         return await users_collection.find_one({"user_id": user_id})
-    
+
     @staticmethod
     @with_database_retry()
     async def fetch_all_cards():
@@ -57,38 +57,32 @@ class Sell(commands.Cog):
         self.cache_duration = timedelta(hours=CACHE_DURATION_HOURS)
 
     async def fetch_cards_from_db(self):
-        """Fetch all cards from the MongoDB collection with caching."""
         try:
             current_time = datetime.now()
-            
-            # If we have cached cards and the cache is still fresh, use the cache
             if self.card_cache and self.last_cache_update and (current_time - self.last_cache_update < self.cache_duration):
                 logger.debug("Using cached cards")
                 return self.card_cache
-            
-            # Otherwise fetch from the database and update the cache
+
             cards = await SellDatabaseService.fetch_all_cards()
             if cards:
                 self.card_cache = cards
                 self.last_cache_update = current_time
                 logger.info(f"Cards cache updated with {len(cards)} cards")
             return cards
-            
+
         except Exception as e:
             logger.error(f"Error fetching cards from MongoDB: {e}")
             logger.error(traceback.format_exc())
-            # If we have a cache, return it as a fallback
             if self.card_cache:
                 logger.warning("Falling back to cached cards due to database error")
                 return self.card_cache
             return []
 
     @app_commands.command(name="sell", description="Sell a WWE superstar card")
-    async def sell(self, interaction: discord.Interaction, player_name: str):
+    async def sell(self, interaction: discord.Interaction, player: str):
         user_id = str(interaction.user.id)
-        
+
         try:
-            # Check rate limit
             if not await check_rate_limit(user_id, "sell", 1, COMMAND_COOLDOWN):
                 await interaction.response.send_message(
                     f"Please wait before using this command again.",
@@ -96,11 +90,9 @@ class Sell(commands.Cog):
                 )
                 logger.warning(f"Rate limit hit for user {user_id} on sell command")
                 return
-            
-            # Defer the response to avoid timeout
+
             await interaction.response.defer(thinking=True)
 
-            # Check if user has an active sell transaction
             if user_id in active_sell_transactions:
                 await interaction.followup.send(
                     "You already have an active sell transaction! Please complete or cancel it before starting another.",
@@ -109,7 +101,6 @@ class Sell(commands.Cog):
                 logger.info(f"User {user_id} attempted to start a new sell transaction while having an active one")
                 return
 
-            # Get user data from database
             user_data = await SellDatabaseService.get_user_data(user_id)
 
             if not user_data:
@@ -119,7 +110,7 @@ class Sell(commands.Cog):
                 )
                 logger.info(f"User {user_id} attempted to sell without an account")
                 return
-                
+
             if "cards" not in user_data or not user_data["cards"]:
                 await interaction.followup.send(
                     "You don't have any cards to sell!",
@@ -128,105 +119,85 @@ class Sell(commands.Cog):
                 logger.info(f"User {user_id} attempted to sell but has no cards")
                 return
 
-            # Add user to active transactions
             active_sell_transactions.add(user_id)
 
             try:
-                # Find all cards with matching player name (case insensitive)
                 matching_cards = [
                     card for card in user_data["cards"]
-                    if card["player_name"].lower() == player_name.lower()
+                    if player.lower() in card["player_name"].lower()
                 ]
 
                 if not matching_cards:
-                    active_sell_transactions.remove(user_id)  # Remove from active transactions
+                    active_sell_transactions.remove(user_id)
                     await interaction.followup.send(
-                        f"You don't have a card with the name '{player_name}'!",
+                        f"You don't have a card with the name '{player}'!",
                         ephemeral=True
                     )
-                    logger.info(f"User {user_id} attempted to sell nonexistent card '{player_name}'")
+                    logger.info(f"User {user_id} attempted to sell nonexistent card '{player}'")
                     return
 
                 if len(matching_cards) == 1:
-                    # If only one card, use the single card sell view
                     card = matching_cards[0]
                     embed = discord.Embed(
                         title=f"Sell {card['player_name']}",
                         description=f"**Sale Value**: `{card['sale_value']:,}` <:wcoin:1345744175068352543>",
                         color=discord.Color.blue()
                     )
-
-                    # Use card image URL instead of file attachment
                     if card.get("card_image_url"):
                         embed.set_image(url=card["card_image_url"])
 
-                    view = SellCardView(card, user_id)  # Pass user_id to view
+                    view = SellCardView(card, user_id)
                     await interaction.followup.send(embed=embed, view=view)
                     view.message = await interaction.original_response()
                     logger.info(f"User {user_id} initiated sell for '{card['player_name']}' (ID: {card['_id']})")
+
                 else:
-                    # If multiple cards, use the dropdown selection
                     embed = discord.Embed(
-                        title=f"Multiple {player_name} Cards Found",
+                        title=f"Multiple {player} Cards Found",
                         description="Please select which card you want to sell. You have 60 seconds to make your selection.",
                         color=discord.Color.blue()
                     )
-                    
-                    # Add a summary of available cards
-                    for i, card in enumerate(matching_cards[:5]):  # Show only first 5 if there are too many
+                    for i, card in enumerate(matching_cards[:5]):
                         embed.add_field(
                             name=f"Card {i+1}",
                             value=f"Level: {card['level']}, OVR: {card['ovr']}\nValue: {card['sale_value']:,} coins",
                             inline=True
                         )
-                    
                     if len(matching_cards) > 5:
                         embed.add_field(
                             name="More cards",
                             value=f"And {len(matching_cards) - 5} more...",
                             inline=False
                         )
-
-                    # We'll keep the dropdown options but simplify the display in embed
-                    view = MultipleCardSellView(matching_cards, user_id)  # Pass user_id to view
+                    view = MultipleCardSellView(matching_cards, user_id)
                     await interaction.followup.send(embed=embed, view=view)
                     view.message = await interaction.original_response()
-                    logger.info(f"User {user_id} initiated selection between {len(matching_cards)} '{player_name}' cards")
+                    logger.info(f"User {user_id} initiated selection between {len(matching_cards)} '{player}' cards")
 
-            except Exception as e:
-                # Remove from active transactions if any error occurs
-                if user_id in active_sell_transactions:
-                    active_sell_transactions.remove(user_id)
-                logger.error(f"Error in sell command: {e}")
-                logger.error(traceback.format_exc())
-                await interaction.followup.send(
-                    "An error occurred while processing your sell request. Please try again.",
-                    ephemeral=True
-                )
-                
+            finally:
+                if user_id in active_sell_transactions and not (view.is_finished() if 'view' in locals() else False):
+                     active_sell_transactions.remove(user_id)
+
         except Exception as e:
-            # Make sure to handle any outer exceptions
-            if user_id in active_sell_transactions:
-                active_sell_transactions.remove(user_id)
             logger.error(f"Error in sell command: {e}")
             logger.error(traceback.format_exc())
-            
-            # If we've already deferred, use followup
             try:
                 await interaction.followup.send(
                     "An error occurred while processing your request. Please try again later.",
                     ephemeral=True
                 )
             except:
-                # If we haven't deferred yet, use response
                 try:
                     await interaction.response.send_message(
                         "An error occurred while processing your request. Please try again later.",
                         ephemeral=True
                     )
                 except:
-                    # Last resort if all else fails
-                    pass
+                    pass # If we can't even send an error, there's nothing more to do.
+        finally:
+            # Final check to ensure the user is removed from the transaction set in case of any failure.
+            if user_id in active_sell_transactions:
+                active_sell_transactions.remove(user_id)
 
 async def setup(bot):
     await bot.add_cog(Sell(bot))

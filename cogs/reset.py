@@ -6,6 +6,7 @@ import logging
 import traceback
 import asyncio
 from functools import wraps
+from datetime import datetime, timezone, timedelta
 
 # Set up logging with proper format
 logger = logging.getLogger(__name__)
@@ -13,7 +14,7 @@ logger = logging.getLogger(__name__)
 # Constants
 DEFAULT_BALANCE = 0
 DEFAULT_XP_STARS = 0
-COMMAND_COOLDOWN = 60  # 1 minute between reset attempts
+COMMAND_COOLDOWN = 60
 
 # Decorator for database operation retries
 def with_database_retry(max_retries=3, retry_delay=1.0):
@@ -46,6 +47,9 @@ class ResetDatabaseService:
     @with_database_retry()
     async def create_new_user(user_id):
         """Create a new user in the database with default values"""
+        now = datetime.now(timezone.utc)
+        next_daily_time = now
+        
         new_user_data = {
             "user_id": user_id,
             "balance": DEFAULT_BALANCE,
@@ -55,7 +59,14 @@ class ResetDatabaseService:
             "battle_streak": 0,
             "total_cards": 0,
             "selected_cards": [],
-            "cards": []
+            "cards": [],
+            "next_spin_time": now,
+            "daily_streak": 0,
+            "next_daily_time": next_daily_time.isoformat(),
+            "vote_streak": 0,
+            "last_vote_time": now,
+            "vote_reminders_enabled": True,
+            "created_at": now
         }
         
         result = await users_collection.insert_one(new_user_data)

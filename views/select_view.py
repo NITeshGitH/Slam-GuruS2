@@ -4,6 +4,7 @@ from config import users_collection
 import logging
 import traceback
 import asyncio
+from typing import Optional
 from functools import wraps
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ class SelectCardView(View):
         self.card_data = selected_card
         self.selected = False
         self.user_id = user_id  # Store the user ID for validation
+        self.message: Optional[discord.Message] = None
         logger.debug(f"SelectCardView initialized for user {user_id}")
 
     @discord.ui.button(label="Select", style=discord.ButtonStyle.green)
@@ -126,7 +128,8 @@ class SelectCardView(View):
                     description="You took too long to make a selection. Please try again.",
                     color=discord.Color.red()
                 )
-                await self.message.edit(embed=embed, view=None)
+                if self.message:
+                    await self.message.edit(embed=embed, view=None)
                 logger.info(f"Card selection timed out for user {self.user_id}")
         except Exception as e:
             logger.error(f"Error in selection timeout: {e}")
@@ -219,8 +222,9 @@ class MultipleCardSelect(Select):
                 color=discord.Color.green()
             )
             
-            self.view.selected = True  # Mark as selected
-            self.disabled = True  # Disable the select menu
+            if self.view:
+                self.view.selected = True
+            self.disabled = True
             await interaction.followup.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in card selection callback: {e}")
@@ -235,6 +239,7 @@ class MultipleCardView(View):
         super().__init__(timeout=60.0)
         self.selected = False
         self.user_id = user_id
+        self.message: Optional[discord.Message] = None
         try:
             self.add_item(MultipleCardSelect(cards, user_id))
             logger.debug(f"MultipleCardView initialized for user {user_id} with {len(cards)} cards")
@@ -250,7 +255,8 @@ class MultipleCardView(View):
                     description="You took too long to make a selection. Please try again.",
                     color=discord.Color.red()
                 )
-                await self.message.edit(embed=embed, view=None)
+                if self.message:
+                    await self.message.edit(embed=embed, view=None)
                 logger.info(f"Card selection timed out for user {self.user_id}")
         except Exception as e:
             logger.error(f"Error in view timeout: {e}")

@@ -7,6 +7,8 @@ import logging
 import traceback
 import asyncio
 from functools import wraps
+from utilss.checks import check_maintenance
+from cogs.packs import PACK_COST_XP, CARDS_IN_PACK
 
 # Set up logging with proper format
 logger = logging.getLogger(__name__)
@@ -16,18 +18,73 @@ COMMAND_COOLDOWN = 3  # seconds between help command uses
 
 # Command information dictionary
 COMMAND_DETAILS = {
+    "atlas start": {
+        "description": "Starts a game of wrestler Atlas.",
+        "usage": "/atlas start",
+        "example": "/atlas start",
+        "notes": "• A word game where players name wrestlers based on the last letter.\n• See `/atlas-help` for full rules."
+    },
+    "atlas leave": {
+        "description": "Leaves the current Atlas game.",
+        "usage": "/atlas leave",
+        "example": "/atlas leave",
+        "notes": "• If you are the host and leave during the lobby, the game is canceled."
+    },
+    "atlas end": {
+        "description": "Force end the current game (Host Only)",
+        "usage": "/atlas end",
+        "example": "/atlas end",
+        "notes": "• Only the person who started the game can use this command."
+    },
+    "atlas status": {
+        "description": "Shows the status of the current Atlas game.",
+        "usage": "/atlas status",
+        "example": "/atlas status",
+        "notes": "• Shows the current letter and whose turn it is."
+    },
+    "atlas history": {
+        "description": "Shows wrestlers used in the current Atlas game.",
+        "usage": "/atlas history",
+        "example": "/atlas history",
+        "notes": "• Lists all wrestlers that have been correctly named so far in the active game."
+    },
+    "atlas stats": {
+        "description": "Shows a user's Atlas game statistics",
+        "usage": "/atlas stats [user]",
+        "example": "/atlas stats user:@username",
+        "notes": "• Shows a user's total games played, wins, and win rate for Atlas."
+    },
+    "atlas help": {
+        "description": "Explains the rules of the Atlas game.",
+        "usage": "/atlas help",
+        "example": "/atlas help",
+        "notes": "• Provides a full breakdown of rules and commands for the Atlas game."
+    },
     "claim": {
-        "description": "Claim a random WWE superstar card",
+        "description": "Claims a random WWE superstar card.",
         "usage": "/claim",
         "cooldown": "1 hour",
         "example": "/claim",
         "notes": "• Each card has random stats and prices\n• Cards can be collected and used in battles"
+    },
+    "daily": {
+        "description": "Claims your daily rewards and maintains your streak.",
+        "usage": "/daily",
+        "cooldown": "24 hours",
+        "example": "/daily",
+        "notes": "• Rewards: 5,000 coins & 10 XP stars.\n• Maintains daily streak if claimed within 48 hours.\n• Get an 82-84 OVR card every 7-day streak!\n• Cards from streak bonus start at level 100."
     },
     "balance": {
         "description": "Check your or another user's balance",
         "usage": "/balance [user]",
         "example": "/balance @user",
         "notes": "• Shows current coin balance\n• Can check other users' balances"
+    },
+    "profile": {
+        "description": "Views your or another user's profile.",
+        "usage": "/profile [user]",
+        "example": "/profile @user",
+        "notes": "• Shows team OVR, value, and key player statistics like win streak, trophies, and global rank."
     },
     "slots": {
         "description": "Play the slots machine to win coins",
@@ -36,35 +93,72 @@ COMMAND_DETAILS = {
         "example": "/slots 3000",
         "notes": "• Bet range: 1-3,000 coins\n• Different symbols have different multipliers\n• Match 3 symbols for full multiplier\n• Match 2 symbols for half multiplier"
     },
+    "spin": {
+        "description": "Spins the wheel for random rewards.",
+        "usage": "/spin",
+        "cooldown": "1 hour",
+        "example": "/spin",
+        "notes": "• Win XP stars and coins\n• Different colors give different rewards\n• Rare colors provide bigger rewards"
+    },
     "leaderboard balance": {
         "description": "Show the balance leaderboard",
         "usage": "/leaderboard balance",
         "example": "/leaderboard balance",
         "notes": "• Shows top 10 richest players\n• Shows your rank if not in top 10"
     },
-    "cooldown": {
-        "description": "Check your command cooldowns",
-        "usage": "/cooldown",
-        "example": "/cooldown",
-        "notes": "• Shows remaining time for claim command\n• Shows remaining time for slots command"
+    "leaderboard streak": {
+        "description": "Show the battle streak leaderboard",
+        "usage": "/leaderboard streak",
+        "example": "/leaderboard streak",
+        "notes": "• Shows top 10 players with the longest win streaks\n• Shows your rank if not in top 10"
+    },
+    "leaderboard team": {
+        "description": "Show the team value leaderboard",
+        "usage": "/leaderboard team",
+        "example": "/leaderboard team",
+        "notes": "• Ranks players by the total value of their selected team.\n• Shows your rank if not in top 10."
+    },
+    "leaderboard atlas": {
+        "description": "Show the Atlas wins leaderboard",
+        "usage": "/leaderboard atlas",
+        "example": "/leaderboard atlas",
+        "notes": "• Ranks players by the total number of Atlas games won.\n• Shows your rank if not in top 10."
+    },
+    "leaderboard trophies": {
+        "description": "Show the Ring Match trophy leaderboard.",
+        "usage": "/leaderboard trophies",
+        "example": "/leaderboard trophies",
+        "notes": "• Ranks players by their total trophies from the `/ring` mode.\n• Shows your rank if not in top 10."
+    },
+    "cooldowns": {
+        "description": "Checks your command cooldowns.",
+        "usage": "/cooldowns",
+        "example": "/cooldowns",
+        "notes": "• Shows remaining time for claim, daily, slots, and spin commands"
     },
     "stars": {
-        "description": "Show your card collection",
+        "description": "Shows your card collection.",
         "usage": "/stars",
         "example": "/stars",
         "notes": "• Shows all your collected cards\n• Sorted by power\n• Shows buying and selling prices"
     },
     "buy": {
         "description": "Buy a WWE superstar card",
-        "usage": "/buy <player_name>",
+        "usage": "/buy <player>",
         "example": "/buy John Cena",
-        "notes": "• Must have enough coins\n• Shows card stats before purchase\n• Supports multiple cards of same wrestler"
+        "notes": "• Must have enough coins\n• Shows card stats before purchase\n• If multiple matches are found, you'll be prompted to use a more specific name."
     },
     "sell": {
-        "description": "Sell a WWE superstar card",
-        "usage": "/sell <player_name>",
+        "description": "Sells one of your superstar cards.",
+        "usage": "/sell <player>",
         "example": "/sell Roman Reigns",
         "notes": "• Sells card for predetermined price\n• Cannot be undone\n• Supports multiple cards of same wrestler"
+    },
+    "multisell": {
+        "description": "Sell multiple cards at once",
+        "usage": "/multisell start_id: end_id:",
+        "example": "/multisell start_id:5 end_id:10",
+        "notes": "• Sell a range of cards by ID\n• Quickly liquidate parts of your collection\n• Helps manage large collections"
     },
     "select": {
         "description": "Select up to 3 cards for battles",
@@ -73,16 +167,35 @@ COMMAND_DETAILS = {
         "notes": "• Card will be used in battles\n• Can select from multiple cards of same wrestler\n• Shows card stats before selection"
     },
     "battle": {
-        "description": "Challenge another user to a battle",
-        "usage": "/battle [opponent]",
-        "example": "/battle @user",
-        "notes": "• Can challenge specific user or create open challenge\n• Uses selected cards\n• Winner determined by total attributes"
+        "description": "Challenges another player or creates an open challenge.",
+        "usage": "/battle [user]",
+        "example": "/battle @username",
+        "notes": "• Challenge a player to a strategic 1v1 match.\n• Uses the momentum-based battle system. See `/battle-guide`."
+    },
+    "ring": {
+        "description": "Challenge a random opponent in a solo ring match to earn trophies.",
+        "usage": "/ring",
+        "cooldown": "10 minutes",
+        "example": "/ring",
+        "notes": "• A solo PvE mode to climb the league ladder.\n• You can play up to 6 matches per day.\n• No coin rewards, only trophies."
+    },
+    "battle-stats": {
+        "description": "Views your battle statistics.",
+        "usage": "/battle-stats",
+        "example": "/battle-stats",
+        "notes": "• Shows your PvP wins, losses, win rate, and current streak."
+    },
+    "battle-guide": {
+        "description": "Learn about the momentum-based battle system.",
+        "usage": "/battle-guide",
+        "example": "/battle-guide",
+        "notes": "• Explains approaches, momentum, strategies, and finishers."
     },
     "train": {
-        "description": "Train a card to learn new moves",
-        "usage": "/train <player_name>",
+        "description": "Trains a card to learn new moves.",
+        "usage": "/train <player>",
         "example": "/train John Cena",
-        "notes": "• Cards can learn moves at levels 30, 45, 60, 80, and 100\n• Each wrestler has unique signature moves\n• Moves cost 50,000 coins to learn"
+        "notes": "• Cards can learn up to 5 moves in their available slots.\n• Each wrestler has unique signature moves at different levels.\n• Moves cost coins to learn."
     },
     "team": {
         "description": "View your or another user's team",
@@ -91,10 +204,52 @@ COMMAND_DETAILS = {
         "notes": "• Shows selected cards in your team\n• Displays card stats and move count\n• Shows team average overall rating"
     },
     "reset": {
-        "description": "Create a new account (new users only)",
+        "description": "Creates a new account (new users only).",
         "usage": "/reset",
         "example": "/reset",
         "notes": "• Can only be used once\n• Initializes your account with 0 balance"
+    },
+    "pack": {
+        "description": "Buy a standard card pack",
+        "usage": "/pack",
+        "example": "/pack",
+        "notes": f"• Costs {PACK_COST_XP} XP Stars\n• Contains {CARDS_IN_PACK} random cards"
+    },
+    "help": {
+        "description": "Gets help with bot commands.",
+        "usage": "/help [command]",
+        "example": "/help daily",
+        "notes": "• Shows command list by category\n• Get detailed help on specific commands\n• Learn about cooldowns and usage"
+    },
+    "news": {
+        "description": "Check your or another user's last 10 claim activities",
+        "usage": "/news [user]",
+        "example": "/news @username",
+        "notes": "• Shows a history of recent claims, sells, and pack openings.\n• Leave user blank to check your own."
+    },
+    "results": {
+        "description": "Check the results of your or another user's last 5 battles",
+        "usage": "/results [user]",
+        "example": "/results @username",
+        "notes": "• Displays recent battle outcomes.\n• Leave user blank to check your own."
+    },
+    "ping": {
+        "description": "Checks the bot's connection performance.",
+        "usage": "/ping",
+        "example": "/ping",
+        "notes": "• Shows the bot's latency to Discord's servers."
+    },
+    "privacy": {
+        "description": "Displays the bot's Privacy Policy",
+        "usage": "/privacy",
+        "example": "/privacy",
+        "notes": "• Provides a summary of how your data is used."
+    },
+    "trivia": {
+        "description": "Starts a wrestling trivia question for coins.",
+        "usage": "/trivia",
+        "example": "/trivia",
+        "notes": "• The first person to answer correctly wins coins.\n• There is a cooldown per user and per channel."
     }
 }
 
@@ -130,13 +285,17 @@ class Help(commands.Cog):
         self.bot = bot
         # Command categories for organization
         self.categories = {
-            "Card Management": ["claim", "stars", "buy", "sell", "select", "train"],
-            "Economy": ["balance", "slots", "leaderboard balance"],
-            "Battle": ["battle", "team"],
-            "Utility": ["cooldown", "help", "reset"]
+            "💰 Economy": ["balance", "claim", "daily", "sell", "buy", "multisell", "pack"],
+            "🎮 Cards": ["stars", "select", "train"],
+            "⚔️ Battle": ["ring", "battle", "team", "battle-stats", "battle-guide"],
+            "👤 Profile": ["profile", "cooldowns", "reset", "news", "results"],
+            "🎖 Rankings": ["leaderboard balance", "leaderboard streak", "leaderboard team", "leaderboard atlas", "leaderboard trophies"],
+            "🎲 Games": ["atlas start", "trivia", "slots", "spin"],
+            "❓ General": ["help", "ping", "privacy"]
         }
 
     @app_commands.command(name="help", description="Get help with bot commands")
+    @check_maintenance()
     @app_commands.describe(command="Specific command to get help for")
     async def help(self, interaction: discord.Interaction, command: Optional[str] = None):
         try:
@@ -163,7 +322,7 @@ class Help(commands.Cog):
                 return
         
             if command:
-                # Show detailed help for specific command
+                # --- Specific Command Help (New UI) ---
                 command = command.lower()
                 if command not in COMMAND_DETAILS:
                     await interaction.response.send_message(
@@ -175,45 +334,55 @@ class Help(commands.Cog):
                 
                 details = COMMAND_DETAILS[command]
                 embed = discord.Embed(
-                    title=f"Command Help: {command}",
+                    title=f"❓ Command: `/{command}` ❓",
                     description=details["description"],
-                    color=discord.Color.blue()
+                    color=discord.Color.orange()
                 )
                 
-                embed.add_field(name="Usage", value=f"`{details['usage']}`", inline=False)
+                embed.add_field(name="__Usage__", value=f"`{details['usage']}`", inline=False)
                 if "cooldown" in details:
-                    embed.add_field(name="Cooldown", value=details["cooldown"], inline=False)
-                embed.add_field(name="Example", value=f"`{details['example']}`", inline=False)
-                embed.add_field(name="Notes", value=details["notes"], inline=False)
+                    embed.add_field(name="__Cooldown__", value=details["cooldown"], inline=False)
+                embed.add_field(name="__Example__", value=f"`{details['example']}`", inline=False)
+                embed.add_field(name="__Notes__", value=details["notes"], inline=False)
                 
                 logger.info(f"User {user_id} viewed help for command: {command}")
                 
             else:
-                # Show all commands
                 embed = discord.Embed(
-                    title="WWE Card Game Bot Commands",
-                    description="Use `/help <command>` for detailed information about a specific command.",
-                    color=discord.Color.blue()
+                    title="`❓ Slam Guru Help Menu ❓`",
+                    description="Here is the list of all available commands, sorted by category.\nFor more info, use `/help [command]` \nNeed more help? Come join our [guild](https://discord.gg/x7aBB57726).",
+                    color=discord.Color.orange()
                 )
                 
-                # Add commands by category
+                # Add commands by category with descriptions
                 for category, cmd_list in self.categories.items():
-                    command_list = []
+                    # Split emoji from category title for formatting
+                    try:
+                        emoji, title_text = category.split(' ', 1)
+                        formatted_name = f"{emoji} __{title_text}__"
+                    except ValueError:
+                        formatted_name = f"__{category}__"
+
+                    command_values = []
                     for cmd in cmd_list:
-                        details = COMMAND_DETAILS.get(cmd, {})
-                        if details:
-                            command_list.append(f"`/{cmd}` - {details.get('description', 'No description')}")
+                        # Get description from the details dictionary
+                        desc = COMMAND_DETAILS.get(cmd, {}).get("description", "No description available.")
+                        command_values.append(f"`/{cmd}` - {desc}")
                     
-                    if command_list:
+                    if command_values:
                         embed.add_field(
-                            name=f"📌 {category}",
-                            value="\n".join(command_list),
+                            name=formatted_name,
+                            value="\n".join(command_values),
                             inline=False
                         )
                 
-                # Add footer with tip
-                embed.set_footer(text="Tip: Use /help <command> to see detailed usage information")
-                
+                # Add Atlas commands to the footer for quick access
+                atlas_cmds = ["/atlas leave", "/atlas end", "/atlas status", "/atlas history", "/atlas stats", "/atlas help"]
+                embed.add_field(
+                    name="🌐 __Atlas Game Commands__",
+                    value=" ".join([f"`{cmd}`" for cmd in atlas_cmds]),
+                    inline=False
+                )
                 logger.info(f"User {user_id} viewed general help menu")
             
             await interaction.response.send_message(embed=embed)
@@ -228,4 +397,4 @@ class Help(commands.Cog):
 
 async def setup(bot):
     await bot.add_cog(Help(bot))
-    logger.info("Help cog loaded successfully") 
+    logger.info("Help cog loaded successfully")

@@ -1,28 +1,29 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import random
 import logging
 import traceback
 import asyncio
+from typing import Optional
 from functools import wraps
-from config import users_collection
+from config import users_collection, check_rate_limit
 
 logger = logging.getLogger(__name__)
 
 # Constants
-COMMAND_COOLDOWN = 3600  # 1 hour in seconds
 SPIN_COOLDOWN_HOURS = 1
+COMMAND_THROTTLE = 5
 
 # Color details with probabilities & rewards
 COLORS = [
-    ("Red", 0.85, 3, 0, "https://raw.githubusercontent.com/WrestGit/gif/refs/heads/main/RED.gif"),        
-    ("Sky Blue", 0.07, 6, 0, "https://raw.githubusercontent.com/WrestGit/gif/refs/heads/main/SKY%20BLUE.gif"),   
-    ("Blue", 0.04, 9, 0, "https://raw.githubusercontent.com/WrestGit/gif/refs/heads/main/BLUE.gif"),       
-    ("Green", 0.03, 15, 0, "https://raw.githubusercontent.com/WrestGit/gif/refs/heads/main/GREEN.gif"),     
-    ("Yellow", 0.007, 25, 0, "https://raw.githubusercontent.com/WrestGit/gif/refs/heads/main/YELLOW.gif"),    
-    ("Purple", 0.003, 60, 10000, "https://raw.githubusercontent.com/WrestGit/gif/refs/heads/main/PURPLE.gif") 
+    ("Red", 0.8, 9, 500, "https://raw.githubusercontent.com/WrestGit/gif/refs/heads/main/RED.gif"),        
+    ("Sky Blue", 0.12, 12, 1000, "https://raw.githubusercontent.com/WrestGit/gif/refs/heads/main/SKY%20BLUE.gif"),   
+    ("Blue", 0.04, 15, 2500, "https://raw.githubusercontent.com/WrestGit/gif/refs/heads/main/BLUE.gif"),       
+    ("Green", 0.03, 18, 5000, "https://raw.githubusercontent.com/WrestGit/gif/refs/heads/main/GREEN.gif"),     
+    ("Yellow", 0.006, 25, 10000, "https://raw.githubusercontent.com/WrestGit/gif/refs/heads/main/YELLOW.gif"),    
+    ("Purple", 0.004, 60, 20000, "https://raw.githubusercontent.com/WrestGit/gif/refs/heads/main/PURPLE.gif") 
 ]
 
 # Decorator for database operation retries
@@ -78,9 +79,19 @@ class Spin(commands.Cog):
     @app_commands.command(name="spin", description="Spin for a random color and receive rewards")
     async def spin(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
-        now = datetime.utcnow()
+        now = datetime.now()
+        spinning_msg: Optional[discord.Message] = None
         
         try:
+            # Check command throttling
+            if not await check_rate_limit(user_id, "spin_throttle", 1, COMMAND_THROTTLE):
+                await interaction.response.send_message(
+                    f"Please wait before using this command again.",
+                    ephemeral=True
+                )
+                logger.warning(f"Rate limit hit for user {user_id} on spin command throttle")
+                return
+            
             # First, defer the response to avoid timeout
             await interaction.response.defer(thinking=True)
             
@@ -100,20 +111,25 @@ class Spin(commands.Cog):
             
             # Check if the user is on cooldown
             next_spin_time = user_data.get("next_spin_time")
-            if next_spin_time and now < next_spin_time:
-                remaining = next_spin_time - now
-                minutes, seconds = divmod(int(remaining.total_seconds()), 60)
+            if next_spin_time:
+                # Convert to naive datetime if timezone-aware
+                if next_spin_time.tzinfo is not None:
+                    next_spin_time = next_spin_time.replace(tzinfo=None)
                 
-                cooldown_embed = discord.Embed(
-                    title="Spin Cooldown",
-                    description=f"⏳ You must wait **{minutes}m {seconds}s** before spinning again!",
-                    color=discord.Color.red()
-                )
-                cooldown_embed.set_thumbnail(url="https://i.imgur.com/Pij3ldK.gif")
-                
-                await interaction.followup.send(embed=cooldown_embed)
-                logger.info(f"User {user_id} attempted to spin while on cooldown")
-                return
+                if now < next_spin_time:
+                    remaining = next_spin_time - now
+                    minutes, seconds = divmod(int(remaining.total_seconds()), 60)
+                    
+                    cooldown_embed = discord.Embed(
+                        title="Spin Cooldown",
+                        description=f"⏳ You must wait **{minutes}m {seconds}s** before spinning again!",
+                        color=discord.Color.red()
+                    )
+                    cooldown_embed.set_thumbnail(url="https://i.imgur.com/Pij3ldK.gif")
+                    
+                    await interaction.followup.send(embed=cooldown_embed)
+                    logger.info(f"User {user_id} attempted to spin while on cooldown")
+                    return
             
             # Create a "spinning" animation effect for suspense
             spinning_embed = discord.Embed(
@@ -172,12 +188,11 @@ class Spin(commands.Cog):
                     inline=False
                 )
             
-            # Add cooldown information
             minutes, seconds = divmod(SPIN_COOLDOWN_HOURS * 3600, 60)
             result_embed.set_footer(text=f"You can spin again in {minutes}m {seconds}s")
-            
-            # Update the message with results
-            await spinning_msg.edit(embed=result_embed)
+        
+            if spinning_msg:
+                await spinning_msg.edit(embed=result_embed)
             
         except Exception as e:
             logger.error(f"Unhandled error in spin command: {e}")
@@ -197,7 +212,7 @@ class Spin(commands.Cog):
             "Yellow": "#FFFF00",
             "Purple": "#800080"
         }
-        return color_map.get(color_name, "#808080")  # Default to gray if not found
+        return color_map.get(color_name, "#808080")
 
 async def setup(bot):
     await bot.add_cog(Spin(bot))

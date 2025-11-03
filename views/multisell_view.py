@@ -5,6 +5,7 @@ import logging
 import traceback
 import asyncio
 from functools import wraps
+from utils import synchronize_selected_cards
 
 logger = logging.getLogger(__name__)
 
@@ -84,11 +85,11 @@ class MultisellDatabaseService:
                 {
                     "$set": {
                         "cards": cards_to_keep,
-                        "selected_cards": updated_selected_cards
+                        "selected_cards": updated_selected_cards,
+                        "total_cards": len(cards_to_keep)
                     },
                     "$inc": {
-                        "balance": total_value,
-                        "total_cards": -len(cards_to_sell)
+                        "balance": total_value
                     }
                 }
             )
@@ -101,8 +102,9 @@ class MultisellDatabaseService:
                 # Get the updated user data
                 updated_user_data = await users_collection.find_one({"user_id": user_id})
                 if updated_user_data and "cards" in updated_user_data:
-                    updated_cards = updated_user_data["cards"]
-                    # Reindex all cards
+                    updated_cards = sorted(updated_user_data["cards"], 
+                        key=lambda x: (-x.get('ovr', 0), x.get('player_name', '').lower()))
+                    # Reindex cards after sorting
                     for i, card in enumerate(updated_cards):
                         card["_id"] = i
                     
@@ -112,15 +114,8 @@ class MultisellDatabaseService:
                         {"$set": {"cards": updated_cards}}
                     )
                     
-                    # Also reindex selected cards if they exist
-                    if "selected_cards" in updated_user_data:
-                        updated_selected = updated_user_data["selected_cards"]
-                        for i, sel_card in enumerate(updated_selected):
-                            sel_card["_id"] = i
-                        await users_collection.update_one(
-                            {"user_id": user_id},
-                            {"$set": {"selected_cards": updated_selected}}
-                        )
+                    # Synchronize selected_cards with the updated card IDs
+                    await synchronize_selected_cards(user_id, updated_cards)
             except Exception as e:
                 logger.error(f"Error reindexing cards: {e}")
                 logger.error(traceback.format_exc())
@@ -168,6 +163,12 @@ class ConfirmMultisellView(View):
                 logger.warning(f"User {interaction.user.id} attempted to use confirmation for user {self.user_id}")
                 return
                 
+            # Disable buttons to prevent multiple clicks
+            for item in self.children:
+                if isinstance(item, Button):
+                    item.disabled = True
+            await interaction.response.edit_message(view=self)
+
             # Defer the response to avoid timeouts during DB operations
             await interaction.response.defer(thinking=True)
                 
@@ -228,13 +229,12 @@ class ConfirmMultisellView(View):
             self.completed = True
             
             # Remove the buttons by updating the original message
-            if self.message:
-                embed_original = discord.Embed(
-                    title="Sale Completed",
-                    description=f"You sold **{result['cards_sold']} cards** for a total of **{result['total_value']:,}** <:wcoin:1345744175068352543>",
-                    color=discord.Color.green()
-                )
-                await self.message.edit(embed=embed_original, view=None)
+            embed_original = discord.Embed(
+                title="Sale Completed",
+                description=f"You sold **{result['cards_sold']} cards** for a total of **{result['total_value']:,}** <:wcoin:1345744175068352543>",
+                color=discord.Color.green()
+            )
+            await interaction.edit_original_response(embed=embed_original, view=None)
                 
             logger.info(f"User {self.user_id} successfully sold {result['cards_sold']} cards for {result['total_value']} coins")
             
@@ -266,6 +266,11 @@ class ConfirmMultisellView(View):
                 logger.warning(f"User {interaction.user.id} attempted to cancel for user {self.user_id}")
                 return
                 
+            # Disable buttons to prevent multiple clicks
+            for item in self.children:
+                if isinstance(item, Button):
+                    item.disabled = True
+
             embed = discord.Embed(
                 title="Sale Cancelled",
                 description="You decided not to sell these cards.",
@@ -305,7 +310,7 @@ class ConfirmMultisellView(View):
                     description="You took too long to confirm. Sale cancelled.",
                     color=discord.Color.red()
                 )
-                await self.message.edit(embed=embed, view=None)
+                await self.message.edit(embed=embed, view=None) # type: ignore
                 
                 # Remove from active transactions
                 if self.user_id in active_sell_transactions:

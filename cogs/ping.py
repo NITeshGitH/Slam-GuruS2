@@ -1,0 +1,126 @@
+import discord
+from discord.ext import commands
+from discord import app_commands
+from datetime import datetime
+import logging
+import time
+import psutil
+import os
+from config import cards_collection
+
+logger = logging.getLogger(__name__)
+
+# Function to get appropriate color based on latency
+def get_ping_color(latency):
+    if latency < 50:
+        return discord.Color.from_rgb(75, 181, 67)  # Green
+    elif latency < 100:
+        return discord.Color.from_rgb(107, 203, 119)  # Light green
+    elif latency < 200:
+        return discord.Color.from_rgb(255, 204, 0)  # Yellow
+    elif latency < 400:
+        return discord.Color.from_rgb(255, 149, 0)  # Orange
+    else:
+        return discord.Color.from_rgb(255, 74, 74)  # Red
+
+class Ping(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        # Store the bot's start time when the cog is initialized.
+        # Assumes the cog is loaded at startup.
+        self.start_time = datetime.now()
+
+    def get_uptime(self) -> str:
+        """Calculates the bot's uptime and returns a formatted string."""
+        uptime_delta = datetime.now() - self.start_time
+        days = uptime_delta.days
+        hours, rem = divmod(uptime_delta.seconds, 3600)
+        minutes, _ = divmod(rem, 60)
+        return f"{days}d {hours}h {minutes}m"
+
+    @app_commands.command(name="ping", description="Check the bot's performance and statistics.")
+    async def ping(self, interaction: discord.Interaction):
+        try:
+            start_time = time.perf_counter()
+            await interaction.response.defer(thinking=True, ephemeral=False)
+            end_time = time.perf_counter()
+            api_latency = round((end_time - start_time) * 1000)  # ms
+            gateway_latency = round(self.bot.latency * 1000)  # ms
+            
+            # Get average latency for color
+            avg_latency = (api_latency + gateway_latency) // 2
+            embed_color = get_ping_color(avg_latency)
+            # --- Gather Bot Statistics ---
+            uptime = self.get_uptime()
+            memory_usage = psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024)  # in MB
+            server_count = len(self.bot.guilds)
+            user_count = sum(guild.member_count or 0 for guild in self.bot.guilds)
+            card_count = await cards_collection.count_documents({})
+
+            bot_name = self.bot.user.name if self.bot.user else "Bot"
+            # Create embed with dynamic styling
+            embed = discord.Embed(
+                title=f"`📊 {bot_name} - Stats`",
+                color=get_ping_color((api_latency + gateway_latency) // 2)
+            )
+            
+            embed.add_field(
+                name="<:latency:1426794813591654492> Latency",
+                value=f"┕**API**: `{api_latency}ms`\n┕**Gateway**: `{gateway_latency}ms`",
+                inline=True
+            )
+            
+            embed.add_field(
+                name="<:uptime:1426794971918372884> Uptime",
+                value=f"┕`{uptime}`",
+                inline=True
+            )
+            embed.add_field(
+                name="<:memory:1426794849105088626> Memory",
+                value=f"┕`{memory_usage:.2f} MB`",
+                inline=True
+            )
+            
+            embed.add_field(
+                name="<:server:1426794907842117663> Servers",
+                value=f"┕`{server_count:,}`",
+                inline=True
+            )
+            
+            embed.add_field(
+                name="<:users:1426795022509932674> Users",
+                value=f"┕`{user_count:,}`",
+                inline=True
+            )
+            
+            embed.add_field(
+                name="<:cards:1426794768821915698> Cards",
+                value=f"┕`{card_count:,}`",
+                inline=True
+            )
+            
+            embed.set_footer(text=f"Requested by {interaction.user.display_name}", icon_url=interaction.user.display_avatar.url)
+            
+            # Add timestamp for when the test was performed
+            embed.timestamp = discord.utils.utcnow()
+
+            # Send the final embed
+            await interaction.followup.send(embed=embed)
+            logger.info(f"Ping command used by {interaction.user.id} - Gateway: {gateway_latency}ms, API: {api_latency}ms")
+
+        except discord.HTTPException as e:
+            logger.error(f"HTTP error in ping command: {e}")
+            await interaction.followup.send(
+                "Discord API error occurred. Please try again later.",
+                ephemeral=True
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error in ping command: {e}")
+            await interaction.followup.send(
+                "An error occurred while fetching bot statistics.",
+                ephemeral=True
+            )
+
+async def setup(bot):
+    await bot.add_cog(Ping(bot))
+    logger.info("Ping cog loaded successfully")

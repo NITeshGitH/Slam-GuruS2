@@ -1,8 +1,27 @@
-/.env
-/.venv
-/assets
-/config.py
-/data
-/main.py
-/moves_database.py
-/requirements.txt
+# Environment variables
+.env
+*.env
+config.json
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual Environment
+venv/
+env/
+.venv/
+
+# IDE specific files
+.idea/
+.vscode/
+*.sublime-workspace
+
+# Logs
+logs/
+*.log
+
+# Temporary files
+.DS_Store
+Thumbs.db

@@ -6,6 +6,7 @@ import logging
 import traceback
 import asyncio
 from functools import wraps
+from typing import Optional
 
 # Set up logging with proper format
 logger = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ class Balance(commands.Cog):
         self.bot = bot
 
     @app_commands.command(name="balance", description="Check your or another user's balance")
-    async def balance(self, interaction: discord.Interaction, user: discord.User = None):
+    async def balance(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         try:
             requesting_user_id = str(interaction.user.id)
             
@@ -75,9 +76,12 @@ class Balance(commands.Cog):
             
             # Create embed
             embed = discord.Embed(
-                title=f"{target_user.display_name}'s Purse",
+                title=f"`{target_user.display_name}'s Purse`",
                 color=discord.Color.gold()
             )
+
+            if target_user.display_avatar:
+                embed.set_thumbnail(url=target_user.display_avatar.url)
             
             # Get balance and xp stars with proper formatting
             balance = user_data.get('balance', 0)
@@ -87,16 +91,18 @@ class Balance(commands.Cog):
             embed.add_field(
                 name="Balance",
                 value=f"**{balance:,}** <:wcoin:1345744175068352543>",
-                inline=True
+                inline=False
             )
             
             # Add XP stars field with star emoji
             embed.add_field(
                 name="XP Stars",
                 value=f"**{xp_stars:,}** <:xpstar:1345629215088836669>",
-                inline=True
+                inline=False
             )
-            
+
+            embed.set_footer(text="Use /daily and /claim to increase your balance!")
+
             await interaction.response.send_message(embed=embed)
             logger.info(f"User {requesting_user_id} checked balance for {target_user_id}")
             

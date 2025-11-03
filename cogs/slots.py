@@ -63,11 +63,11 @@ class SlotsDatabaseService:
     
     @staticmethod
     @with_database_retry()
-    async def update_user_balance(user_id, new_balance):
-        """Update user's balance with retry mechanism"""
+    async def update_user_balance(user_id, balance_change: int):
+        """Update user's balance atomically using $inc."""
         result = await users_collection.update_one(
             {"user_id": user_id},
-            {"$set": {"balance": new_balance}}
+            {"$inc": {"balance": balance_change}}
         )
         return result.modified_count > 0
 
@@ -109,10 +109,14 @@ class Slots(commands.Cog):
                     remaining = timedelta(minutes=SLOTS_COOLDOWN_MINUTES) - time_diff
                     minutes = int(remaining.total_seconds() / 60)
                     seconds = int(remaining.total_seconds() % 60)
-                    await interaction.response.send_message(
-                        f"You need to wait **{minutes}m {seconds}s** before using slots again!",
-                        ephemeral=True
+                    
+                    cooldown_embed = discord.Embed(
+                        title="Slots Cooldown",
+                        description=f"You need to wait **{minutes}m {seconds}s** before using slots again!",
+                        color=discord.Color.red()
                     )
+                    cooldown_embed.set_thumbnail(url="https://i.imgur.com/Pij3ldK.gif")
+                    await interaction.followup.send(embed=cooldown_embed)
                     logger.info(f"User {user_id} attempted to use slots on cooldown, {minutes}m {seconds}s remaining")
                     return
             
@@ -169,14 +173,12 @@ class Slots(commands.Cog):
                 # Calculate winnings
                 winnings = int(bet * multiplier) if won else 0
                 
-                # Calculate new balance
-                if won:
-                    new_balance = current_balance + winnings  # Add winnings to balance
-                else:
-                    new_balance = current_balance - bet  # Subtract bet from balance
+                # Calculate the net change in balance (winnings - bet)
+                balance_change = winnings - bet
+                new_balance = current_balance + balance_change
                 
                 # Update user's balance
-                success = await SlotsDatabaseService.update_user_balance(user_id, new_balance)
+                success = await SlotsDatabaseService.update_user_balance(user_id, balance_change)
                 
                 if not success:
                     await interaction.response.send_message(
@@ -189,7 +191,7 @@ class Slots(commands.Cog):
                 
                 # Create embed
                 embed = discord.Embed(
-                    title="🎰 Slots Machine",
+                    title="`🎰 Slots Machine`",
                     description="Match 3 symbols for full multiplier\nMatch 2 symbols for half multiplier",
                     color=discord.Color.gold() if won else discord.Color.red()
                 )

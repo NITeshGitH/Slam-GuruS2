@@ -8,6 +8,8 @@ import logging
 import traceback
 import asyncio
 from functools import wraps
+from utils import synchronize_selected_cards
+from typing import Optional
 
 # Set up logging with proper format
 logger = logging.getLogger(__name__)
@@ -68,7 +70,7 @@ class CardPaginationView(View):
         self.current_page = 0
         self.cards_per_page = CARDS_PER_PAGE
         self.total_pages = (len(cards) - 1) // self.cards_per_page + 1
-        self.message = None
+        self.message: Optional[discord.Message] = None
 
         # add buttons
         self.prev_button = Button(label="⬅️", style=discord.ButtonStyle.gray)
@@ -98,22 +100,20 @@ class CardPaginationView(View):
             )
 
             # Create a table header
-            table_header = "ID | Name | Type | Style | Rating | Value | Bin | Level"
+            table_header = "```ID|Name|Type|Style|OVR|Value|Bin|Level```"
             table_content = "\n"
 
             # Add each card as a row in the table
             for i, card in enumerate(page_cards):
                 # Use incremental ID instead of database ID
-                card_id = start_idx + i + 1
+                card_id = card.get("_id","?")
                 
                 # Format name to show only first name and pad to exactly 12 characters
                 full_name = card.get('player_name', 'Unknown')
                 # Split the name and take only the first part
                 first_name = full_name.split()[0] if full_name else ""
-                if len(first_name) > 12:
-                    first_name = first_name[:12]
-                # Pad with spaces to make exactly 12 characters
-                name = first_name.ljust(12)
+                
+                name = first_name[:12].ljust(12)
                 
                 # Get type emoji
                 card_type_text = card.get('card_type', 'N/A')
@@ -124,14 +124,22 @@ class CardPaginationView(View):
                 style = STYLE_EMOJIS.get(style_text, style_text)
                 
                 rating = card.get('ovr', 'N/A')
-                value = f"{card.get('value', 0):,}"
-                sale_value = f"{card.get('sale_value', 0):,}"
-                level = card.get('level', 0)
+                def format_number(num):
+                    if num >= 1000000:
+                        return f"{num/1000000:.1f}M".rjust(6)
+                    elif num >= 1000:
+                        return f"{num/1000:.1f}K".rjust(6)
+                    else:
+                        return str(num).rjust(6)
+
+                value = format_number(card.get('value', 0))
+                sale_value = format_number(card.get('sale_value', 0))
+                level = str(card.get('level', 0)).rjust(3)
                 
                 # Add row to table
-                table_content += f"{card_id} | {name} | {card_type} | {style} | {rating} | {value} | {sale_value} | {level}\n"
+                table_content += f"{card_id}|{name}|{card_type}|{style}|{rating}|{value}|{sale_value}|{level}\n"
 
-            embed.add_field(name=f"{table_header}\n", value=f"\n{table_content}\n", inline=False)
+            embed.add_field(name=f"{table_header}\n", value=f"```yaml\n{table_content}\n```", inline=False)
             
             # Add note about using train command
             embed.set_footer(text="Use /train command to teach moves to your cards")
@@ -208,7 +216,8 @@ class CardPaginationView(View):
         try:
             # disable all buttons when timeout occurs
             for child in self.children:
-                child.disabled = True
+                if isinstance(child, discord.ui.Button):
+                    child.disabled = True
                 
             if self.message:
                 await self.message.edit(view=self)
@@ -268,11 +277,22 @@ class Stars(commands.Cog):
             
             try:
                 # Sort cards by power in descending order
-                sorted_cards = sorted(user_data["cards"], key=lambda card: card.get("ovr", 0), reverse=True)
+                sorted_cards = sorted(user_data["cards"], key=lambda x: (-x.get("ovr", 0), x.get("player_name", "").lower()))
+
+                for i, card in enumerate(sorted_cards):
+                    card['_id'] = i
+
+                await users_collection.update_one(
+                    {"user_id": user_id},
+                    {"$set": {"cards": sorted_cards}},
+                    upsert=True
+                )
+                
+                await synchronize_selected_cards(user_id, sorted_cards)
                 
                 # Create pagination view
                 view = CardPaginationView(sorted_cards, user_id)
-                embed = view.get_current_page_embed(interaction.user.name)
+                embed = view.get_current_page_embed(interaction.user.display_name)
 
                 message = await interaction.followup.send(embed=embed, view=view)
                 view.message = message
