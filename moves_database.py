@@ -404,7 +404,7 @@ WRESTLER_MOVES = {
             {"name": "Murphy's Law", "description": "A powerbomb followed by a double knee backbreaker.", "category": "Grapple"}
         ],
         "100": [
-            {"name": "Murphy's Law", "description": "A gut-wrench flipping powerbomb that drives the opponent into the mat with tremendous force.", "category": "Grapple"}
+            {"name": "Murphy's Law II", "description": "A gut-wrench flipping powerbomb that drives the opponent into the mat with tremendous force.", "category": "Grapple"}
         ]
     },
     "Cesaro": {

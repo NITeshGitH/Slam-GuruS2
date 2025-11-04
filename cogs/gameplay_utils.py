@@ -491,7 +491,17 @@ class MoveSelectView(View):
         if not custom_id:
             return
 
+        # Defer the response to prevent "interaction failed"
+        await interaction.response.defer()
+
         self.selected_approach = custom_id.split("_")[1]
+
+        # If Rest/Counter is chosen, it's an automatic action. No move selection needed.
+        if self.selected_approach == "Rest/Counter":
+            self.selected_move_index = -1 # No move is performed
+            await interaction.edit_original_response(content="✅ **Stance Chosen:** `Rest/Counter`", view=None)
+            self.stop()
+            return
 
         if self.selected_approach == "Finisher":
             self.selected_finisher = True
@@ -499,7 +509,7 @@ class MoveSelectView(View):
             for item in self.children:
                 if isinstance(item, (discord.ui.Button, discord.ui.Select)):
                     item.disabled = True
-            await interaction.response.edit_message(content="✅ **Finisher Attempt Locked In!**", view=self)
+            await interaction.edit_original_response(content="✅ **Finisher Attempt Locked In!**", view=self)
             self.stop() # Finisher is a direct action, no further move selection
             return
 
@@ -547,7 +557,7 @@ class MoveSelectView(View):
             tag_btn.callback = self._move_selection_callback
             self.add_item(tag_btn)
 
-        await interaction.response.edit_message(content=f"**Approach: {self.selected_approach}**\nChoose your move:", view=self)
+        await interaction.edit_original_response(content=f"**Approach: {self.selected_approach}**\nChoose your move:", view=self)
 
     async def _toggle_push_pace_callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.user_id:
@@ -981,3 +991,14 @@ class Fighter:
         elif effect == "defense_boost": self.defense_modifier = amount
         
         return msg, True
+
+def check_card_eligibility(card: dict) -> bool:
+    """Check if a card has all required moves trained"""
+    if "moves" not in card:
+        return False
+        
+    moves = card.get("moves", [])
+    if len(moves) != 5 or any(move is None for move in moves):
+        return False
+        
+    return True

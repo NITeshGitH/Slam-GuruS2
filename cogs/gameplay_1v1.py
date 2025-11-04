@@ -105,14 +105,14 @@ class BattleRoundHandler:
                 try:
                     msg = await user.send("Choose your secret match strategy for this battle:", view=view)
                 except discord.Forbidden:
-                    await self.ctx.channel.send(f"{user.mention}, I can't send you a DM. Please check your privacy settings.", ephemeral=True)
+                    await self.ctx.channel.send(f"{user.mention}, I can't send you a DM. Please check your privacy settings.")
                     return None # Indicate failure
                 view.message = msg
                 await view.wait()
                 return view.strategy
             except discord.Forbidden:
                 logger.warning(f"Cannot DM {user.display_name} for strategy selection. Assigning random.")
-                return random.choice(["Technician", "Brawler", "High Flyer", "Heavyweight"])
+                return random.choice(["Chain Wrestler", "Aggressor", "Daredevil", "Powerhouse"])
 
         strategy1, strategy2 = await asyncio.gather(
             get_strategy(self.user1),
@@ -294,7 +294,7 @@ class BattleRoundHandler:
                 return view
             except discord.Forbidden:
                 logger.warning(f"Cannot DM {fighter.user.display_name}, treating as AFK.")
-                view.selected_move = -1 # Manually mark as timed out
+                view.selected_move_index = -1
                 return view
 
         # 2. Run both players' turns concurrently

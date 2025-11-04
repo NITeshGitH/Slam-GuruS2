@@ -2,7 +2,7 @@ import discord
 import asyncio
 import random
 import logging
-from typing import Optional
+from typing import Optional, List, Tuple
 from .gameplay_utils import (
     CommentaryEngine,
     Fighter,
@@ -299,3 +299,11 @@ class TeamBattleHandler:
             inline=False
         )
         return embed
+
+async def validate_team_cards(cards: List[dict]) -> Tuple[bool, str]:
+    """Validate that all cards in a team are eligible for battle"""
+    for card in cards:
+        if not check_card_eligibility(card):
+            return False, f"**{card.get('player_name', 'Unknown')}** needs all 5 moves trained to battle!"
+    
+    return True, ""

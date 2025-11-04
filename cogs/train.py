@@ -1,5 +1,6 @@
 import discord
 from discord.ext import commands
+import random
 from discord import app_commands
 from discord.ui import Select, View, Button
 from config import users_collection, check_rate_limit
@@ -60,7 +61,7 @@ class TrainDatabaseService:
     @with_database_retry()
     async def get_user_data(user_id):
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await users_collection.find_one({"user_id": str(user_id)})
     
     @staticmethod
     @with_database_retry()
@@ -78,7 +79,7 @@ class TrainDatabaseService:
         # Update card with the selected move and deduct coins
         result = await users_collection.update_one(
             {
-                "user_id": user_id,
+                "user_id": str(user_id),
                 "cards._id": card_id
             },
             update_operations
@@ -112,8 +113,8 @@ class MoveSelect(Select):
         self.card_ovr = card_ovr
 
     async def callback(self, interaction: discord.Interaction):
-        if str(interaction.user.id) != self.user_id:
-            await interaction.response.send_message("You cannot use this selection!", ephemeral=True)
+        if str(interaction.user.id) != str(self.user_id):
+            await interaction.response.send_message("This menu is not for you!", ephemeral=True)
             return
 
         try:
@@ -212,9 +213,15 @@ class ConfirmTrainingView(View):
         self.add_item(cancel_button)
     
     async def confirm_callback(self, interaction: discord.Interaction):
+        if str(interaction.user.id) != str(self.user_id):
+            await interaction.response.send_message("This confirmation is not for you!", ephemeral=True)
+            return
+
         try:
-            if str(interaction.user.id) != self.user_id:
-                await interaction.response.send_message("This isn't your training session!", ephemeral=True)
+            # Get user data with consistent string ID
+            user_data = await users_collection.find_one({"user_id": str(self.user_id)})
+            if not user_data:
+                await interaction.response.send_message("Could not find your data. Please try again.", ephemeral=True)
                 return
             
             await interaction.response.defer()
@@ -298,7 +305,7 @@ class ConfirmTrainingView(View):
             await interaction.followup.send("An error occurred while training the move. Please try again.")
 
     async def cancel_callback(self, interaction: discord.Interaction):
-        if str(interaction.user.id) != self.user_id:
+        if str(interaction.user.id) != str(self.user_id):
             await interaction.response.send_message("This isn't your training session!", ephemeral=True)
             return
         
@@ -435,14 +442,23 @@ class Train(commands.Cog):
             # Convert level threshold to string for WRESTLER_MOVES dictionary
             level_str = str(level_threshold)
             
-            # Check if wrestler exists in the database
+            # Check if wrestler exists in the moves database
             if wrestler_name in WRESTLER_MOVES and level_str in WRESTLER_MOVES[wrestler_name]:
                 # Return the wrestler's specific moves for this level
                 return WRESTLER_MOVES[wrestler_name][level_str]
-            else:
-                # Log if no specific moves found
-                logger.info(f"No specific moves found for {wrestler_name} at level {level_threshold}")
-                return None
+            
+            # If no specific moves are found, provide a list of high-quality generic moves.
+            # This ensures every wrestler has access to both Strike and Grapple options.
+            logger.info(f"No specific moves for {wrestler_name} at level {level_threshold}. Offering generic moves.")
+            generic_moves = [
+                {"name": f"Power Strike {level_threshold}", "description": "A powerful and direct striking attack.", "category": "Strike"},
+                {"name": f"Technical Strike {level_threshold}", "description": "A precise strike targeting a weak point.", "category": "Strike"},
+                {"name": f"Power Grapple {level_threshold}", "description": "A brute force grappling hold.", "category": "Grapple"},
+                {"name": f"Technical Grapple {level_threshold}", "description": "A complex and skillful grappling maneuver.", "category": "Grapple"}
+            ]
+            # Return a random selection of 2-3 generic moves to still provide choice
+            return random.sample(generic_moves, k=random.randint(2, 3))
+
         except Exception as e:
             logger.error(f"Error getting moves for wrestler {wrestler_name}: {e}")
             return None
@@ -658,4 +674,4 @@ class Train(commands.Cog):
 
 async def setup(bot):
     await bot.add_cog(Train(bot))
-    logger.info("Train cog loaded successfully") 
+    logger.info("Train cog loaded successfully")
