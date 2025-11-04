@@ -294,7 +294,7 @@ class Help(commands.Cog):
             "❓ General": ["help", "ping", "privacy"]
         }
 
-    @app_commands.command(name="help", description="Get help with bot commands")
+    @app_commands.command(name="help", description="Shows a list of all commands or get detailed help for a specific command.")
     @check_maintenance()
     @app_commands.describe(command="Specific command to get help for")
     async def help(self, interaction: discord.Interaction, command: Optional[str] = None):

@@ -11,7 +11,7 @@ class Audits(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="news", description="Check your or another user's last 10 claim activities.")
+    @app_commands.command(name="news", description="Check the last 10 claim, sell, and pack opening activities for a user.")
     @app_commands.describe(user="Optional: The user whose claim activities you want to view (defaults to yourself)")
     async def news(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         """Displays the user's last 10 claim-related activities."""
@@ -81,7 +81,7 @@ class Audits(commands.Cog):
         embed.description = "\n".join(history_lines)
         await interaction.response.send_message(embed=embed, ephemeral=False)
 
-    @app_commands.command(name="results", description="Check the results of your or another user's last 5 battles.")
+    @app_commands.command(name="results", description="Check the outcome of the last 5 battles for a user.")
     @app_commands.describe(user="Optional: The user whose battle results you want to view (defaults to yourself)")
     async def results(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         """Displays the results of the user's last 5 battles."""

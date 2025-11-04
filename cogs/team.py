@@ -45,7 +45,7 @@ class Team(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="team", description="Show your selected team of WWE superstar cards")
+    @app_commands.command(name="team", description="View your currently selected team of superstars for battles.")
     async def team(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         try:
             requesting_user_id = str(interaction.user.id)

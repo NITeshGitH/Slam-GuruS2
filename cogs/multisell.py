@@ -18,7 +18,7 @@ class Multisell(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.command_usage = {} 
-    @app_commands.command(name="multisell", description="Sell multiple cards based on their ID range")
+    @app_commands.command(name="multisell", description="Sell a range of cards from your collection by their ID.")
     @app_commands.describe(
         start_id="Starting card ID (inclusive)",
         end_id="Ending card ID (inclusive)"

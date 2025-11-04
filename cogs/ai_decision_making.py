@@ -64,17 +64,22 @@ class SmartPVEAI:
 
         move_index = -1
         if moves_in_category:
-            # Prefer moves not recently used
             available_moves = []
             for move in moves_in_category:
-                # Find original index
                 for idx, card_move in enumerate(self.fighter.card.get("moves", [])):
                     if card_move and card_move.get("name") == move.get("name"):
                         if idx not in self.fighter.used_moves:
                             available_moves.append((idx, move))
                         break
 
-            if available_moves:
+            if not available_moves:
+                # If all moves in the category have been used, just pick any move from that category
+                move_data = random.choice(moves_in_category)
+                for idx, card_move in enumerate(self.fighter.card.get("moves", [])):
+                    if card_move and card_move.get("name") == move_data.get("name"):
+                        move_index = idx
+                        break
+            else:
                 move_index, move_data = random.choice(available_moves)
 
         # 4. Decide whether to push the pace

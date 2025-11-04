@@ -76,7 +76,7 @@ class Slots(commands.Cog):
         self.bot = bot
         self.active_games = set()  # Track active games to prevent race conditions
 
-    @app_commands.command(name="slots", description="Play the slots machine")
+    @app_commands.command(name="slots", description="Feeling lucky? Play the slots for a chance to win big!")
     @app_commands.describe(bet="Amount to bet (between 1 and 3,000)")
     async def slots(self, interaction: discord.Interaction, bet: int):
         user_id = str(interaction.user.id)

@@ -38,7 +38,7 @@ class Ping(commands.Cog):
         minutes, _ = divmod(rem, 60)
         return f"{days}d {hours}h {minutes}m"
 
-    @app_commands.command(name="ping", description="Check the bot's performance and statistics.")
+    @app_commands.command(name="ping", description="Check the bot's latency and operational statistics.")
     async def ping(self, interaction: discord.Interaction):
         try:
             start_time = time.perf_counter()

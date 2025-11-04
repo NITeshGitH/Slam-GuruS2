@@ -87,7 +87,7 @@ class Buy(commands.Cog):
                     return self.cards_cache
                 return []
             
-    @app_commands.command(name="buy", description="Buy a WWE superstar card")
+    @app_commands.command(name="buy", description="Buy a superstar card from the market to add to your collection.")
     @check_maintenance()
     async def buy(self, interaction: discord.Interaction, player: str):
         user_id = str(interaction.user.id)

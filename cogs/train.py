@@ -447,7 +447,7 @@ class Train(commands.Cog):
             logger.error(f"Error getting moves for wrestler {wrestler_name}: {e}")
             return None
 
-    @app_commands.command(name="train", description="Train a card to learn a new move")
+    @app_commands.command(name="train", description="Train a superstar card to learn new moves and unlock its potential.")
     @check_maintenance()
     async def train(self, interaction: discord.Interaction, player: str):
         user_id = str(interaction.user.id)

@@ -570,7 +570,7 @@ class GamePlay(commands.Cog):
                 except:
                     pass  # Last resort if all else fails
 
-    @app_commands.command(name="battle-guide", description="Learn about the battle system")
+    @app_commands.command(name="battle-guide", description="Learn how to win battles with our guide on the momentum system.")
     @check_maintenance()
     async def battle_guide(self, interaction: discord.Interaction):
         """Show battle system guide"""

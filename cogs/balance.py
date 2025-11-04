@@ -45,7 +45,7 @@ class Balance(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    @app_commands.command(name="balance", description="Check your or another user's balance")
+    @app_commands.command(name="balance", description="Check your or another user's coin and XP Star balance.")
     async def balance(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         try:
             requesting_user_id = str(interaction.user.id)

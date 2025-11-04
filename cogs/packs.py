@@ -219,7 +219,7 @@ class Packs(commands.Cog):
             
         return random.choices(eligible_cards, weights=weights, k=1)[0]
 
-    @app_commands.command(name="pack", description=f"Buy a standard card pack for {PACK_COST_XP} XP Stars.")
+    @app_commands.command(name="pack", description=f"Buy a pack of {CARDS_IN_PACK} random cards for {PACK_COST_XP} XP Stars.")
     @check_maintenance()
     async def pack(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)

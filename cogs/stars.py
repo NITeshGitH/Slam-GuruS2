@@ -230,7 +230,7 @@ class Stars(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="stars", description="Show your card collection")
+    @app_commands.command(name="stars", description="View your entire collection of superstar cards.")
     async def stars(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
         

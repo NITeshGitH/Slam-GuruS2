@@ -565,7 +565,7 @@ class Claim(commands.Cog):
             logger.error(traceback.format_exc())
             return None
 
-    @app_commands.command(name="claim", description="Get a new player for your stars")
+    @app_commands.command(name="claim", description="Claim a free, random superstar card every hour.")
     @check_maintenance()
     async def claim(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)

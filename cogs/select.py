@@ -254,7 +254,7 @@ class Select(commands.Cog):
                     return self.cards_cache
                 return []
 
-    @app_commands.command(name="select", description=f"Select up to {MAX_SELECTED_CARDS} cards for battles")
+    @app_commands.command(name="select", description=f"Choose up to {MAX_SELECTED_CARDS} of your cards to form your active battle team.")
     @check_maintenance()
     async def select(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)

@@ -76,7 +76,7 @@ class Spin(commands.Cog):
         self.bot = bot
         logger.info("Spin cog initialized")
     
-    @app_commands.command(name="spin", description="Spin for a random color and receive rewards")
+    @app_commands.command(name="spin", description="Spin the wheel to win XP Stars and bonus coins.")
     async def spin(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
         now = datetime.now()

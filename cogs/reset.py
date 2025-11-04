@@ -76,7 +76,7 @@ class Reset(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="reset", description="Reset your user data in the database")
+    @app_commands.command(name="reset", description="Create your player account. For new users only.")
     async def reset(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
         

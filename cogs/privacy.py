@@ -6,7 +6,7 @@ class PrivacyCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="privacy", description="Displays the bot's Privacy Policy.")
+    @app_commands.command(name="privacy", description="Displays a summary of the bot's Privacy Policy.")
     async def privacy(self, interaction: discord.Interaction):
         github_policy_url = "https://github.com/NITSU-14/SLAM-GURU-Privacy-Policy/blob/main/Privacy_Policy.md"
 

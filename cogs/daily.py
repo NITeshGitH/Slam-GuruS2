@@ -433,7 +433,7 @@ class Daily(commands.Cog):
             
         return random.choice(cards)
     
-    @app_commands.command(name="daily", description="Claim your daily rewards and maintain your streak")
+    @app_commands.command(name="daily", description="Claim your daily rewards. Maintain your streak for a special card!")
     @check_maintenance()
     async def daily(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)

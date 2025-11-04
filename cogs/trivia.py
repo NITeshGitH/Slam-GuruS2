@@ -167,8 +167,7 @@ class Trivia(commands.Cog):
         self.channel_cooldowns: Dict[int, float] = {}
         self.SERVER_COOLDOWN = 30 # This is now a post-game cooldown
         self.USER_COOLDOWN = 300
-
-    @app_commands.command(name="trivia", description="Start a wrestling trivia question for coins!")
+    @app_commands.command(name="trivia", description="Test your wrestling knowledge and win coins!")
     @check_maintenance()
     async def trivia(self, interaction: discord.Interaction):
         """Starts a trivia game in the channel."""

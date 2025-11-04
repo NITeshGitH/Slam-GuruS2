@@ -52,7 +52,7 @@ class Cooldown(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="cooldowns", description="Check your command cooldowns")
+    @app_commands.command(name="cooldowns", description="Check your personal cooldowns for commands like /claim, /daily, and /spin.")
     async def cooldowns(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
         target_user = interaction.user

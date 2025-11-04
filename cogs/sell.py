@@ -78,7 +78,7 @@ class Sell(commands.Cog):
                 return self.card_cache
             return []
 
-    @app_commands.command(name="sell", description="Sell a WWE superstar card")
+    @app_commands.command(name="sell", description="Sell a superstar card from your collection for coins.")
     async def sell(self, interaction: discord.Interaction, player: str):
         user_id = str(interaction.user.id)
 

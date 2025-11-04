@@ -43,7 +43,7 @@ class Profile(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="profile", description="View your profile")
+    @app_commands.command(name="profile", description="View your player profile, including stats, rank, and team value.")
     @check_maintenance()
     @app_commands.describe(user="Optional: The user whose profile you want to view (defaults to yourself)")
     async def profile(self, interaction: discord.Interaction, user: Optional[discord.User] = None):

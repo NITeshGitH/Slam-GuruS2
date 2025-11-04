@@ -86,7 +86,7 @@ class Ring(commands.Cog):
             return random.randint(max(-30, trophy_change - 2), min(-10, trophy_change + 2)) # Clamp and add randomness
 
 
-    @app_commands.command(name="ring", description="Challenge a random opponent in a solo ring match to earn trophies.")
+    @app_commands.command(name="ring", description="Enter the ring for a solo PvE match to earn trophies and climb the leagues.")
     @check_maintenance()
     @app_commands.checks.cooldown(1, 600.0, key=lambda i: i.user.id) # Cooldown updated to 10 minutes (600s)
     async def ring(self, interaction: discord.Interaction):

@@ -1,6 +1,9 @@
 import random
 from .gameplay_utils import Fighter, CommentaryEngine, STYLE_ADVANTAGE
 from .ai_decision_making import SmartPVEAI
+import logging
+
+logger = logging.getLogger(__name__)
 
 class RingBattleHandler:
     def __init__(self, bot, interaction, user1, card1, ai_opponent_card, ai_opponent_name):
@@ -139,6 +142,14 @@ class RingBattleHandler:
         for attacker, defender in [(self.fighter1, self.fighter2), (self.fighter2, self.fighter1)]:
             if attacker.selected_move_index == -1 or not isinstance(attacker.selected_move_index, int):
                 continue
+
+            moves_list = attacker.card.get("moves", [])
+            # Boundary check to prevent IndexError
+            if not (0 <= attacker.selected_move_index < len(moves_list)):
+                logger.warning(f"{attacker.name}: selected_move_index {attacker.selected_move_index} out of range (0, {len(moves_list)})")
+                continue
+
+            logger.debug(f"{attacker.name}: selected_move_index {attacker.selected_move_index}")
 
             move_data = attacker.card.get("moves", [])[attacker.selected_move_index]
             base_damage = random.randint(30, 80)
