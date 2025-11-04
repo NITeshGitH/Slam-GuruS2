@@ -118,11 +118,10 @@ class BattleRoundHandler:
             get_strategy(self.user1),
             get_strategy(self.user2)
         )
-        if not strategy1 or not strategy2:
-            # If either player failed to get a strategy (due to DMs being closed), cancel the battle.
-            await self.ctx.followup.send("Battle canceled: Could not send DMs to one or both players for strategy selection.")
-            self.inactivity_outcome = True # Use this flag to stop the run() method
-            return
+        if not strategy1:
+            await self.ctx.followup.send(f"Could not send a DM to {self.user1.mention} for strategy selection. A random strategy has been assigned.")
+        if not strategy2:
+            await self.ctx.followup.send(f"Could not send a DM to {self.user2.mention} for strategy selection. A random strategy has been assigned.")
         self.fighter1.match_strategy = strategy1
         self.fighter2.match_strategy = strategy2
 

@@ -298,7 +298,7 @@ class Admin(Cog):
         
         # Check if user is already banned
         if await AdminDatabaseService.get_ban_data(target_user_id):
-            await interaction.response.send_message(f"⚠️ **{user.display_name}** is already banned.", ephemeral=True)
+            await interaction.response.send_message(f"⚠️ **{user.display_name}** is already banned.", ephemeral=False)
             return
 
         expires_at = None
@@ -317,10 +317,10 @@ class Admin(Cog):
                     expires_at = datetime.now(timezone.utc) + timedelta(minutes=value)
                     duration_text = f"{value} minute(s)"
                 else:
-                    await interaction.response.send_message("Invalid duration format. Use 'd' for days, 'h' for hours, 'm' for minutes.", ephemeral=True)
+                    await interaction.response.send_message("Invalid duration format. Use 'd' for days, 'h' for hours, 'm' for minutes.", ephemeral=False)
                     return
             except (ValueError, IndexError):
-                await interaction.response.send_message("Invalid duration format. Example: `7d`, `24h`, `30m`.", ephemeral=True)
+                await interaction.response.send_message("Invalid duration format. Example: `7d`, `24h`, `30m`.", ephemeral=False)
                 return
 
         ban_record = {
@@ -356,7 +356,7 @@ class Admin(Cog):
 
         ban_record = await AdminDatabaseService.get_ban_data(target_user_id)
         if not ban_record:
-            await interaction.response.send_message(f"⚠️ **{user.display_name}** is not currently banned.", ephemeral=True)
+            await interaction.response.send_message(f"⚠️ **{user.display_name}** is not currently banned.", ephemeral=False)
             return
 
         await bans_collection.delete_one({"user_id": target_user_id})
@@ -376,12 +376,12 @@ class Admin(Cog):
     @ban_management_group.command(name="banlist", description="View the list of banned users.")
     @admin_only()
     async def ban_list(self, interaction: discord.Interaction):
-        await interaction.response.defer(thinking=True, ephemeral=True)
+        await interaction.response.defer(thinking=True, ephemeral=False)
 
         all_bans = await AdminDatabaseService.get_all_bans()
 
         if not all_bans:
-            await interaction.followup.send("No users are currently banned.", ephemeral=True)
+            await interaction.followup.send("No users are currently banned.", ephemeral=False)
             return
 
         embed = discord.Embed(
