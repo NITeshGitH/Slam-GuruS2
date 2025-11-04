@@ -113,7 +113,7 @@ class Admin(Cog):
     )
 
     ban_management_group = app_commands.Group(
-        name="ban-management",
+        name="sg",
         description="Manage user bans.",
         default_permissions=discord.Permissions(ban_members=True)
     )
