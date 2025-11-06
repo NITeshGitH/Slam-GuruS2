@@ -211,13 +211,11 @@ class Ring(commands.Cog):
 
             # --- Pre-Match Embed ---
             pre_match_embed = discord.Embed(
-                title="Ring Match Starting!",
-                description=f"{interaction.user.mention} is stepping into the ring!",
+                title="`Ring Match Starting!`",
                 color=discord.Color.dark_orange()
             )
-            pre_match_embed.add_field(name="Your Champion", value=f"**{user_card['player_name']}**\nOVR: {user_card['ovr']}", inline=True)
-            pre_match_embed.add_field(name="Opponent's Champion", value=f"**{opponent_card['player_name']}**\nOVR: {opponent_card['ovr']}", inline=True)
-            pre_match_embed.set_thumbnail(url="https://i.imgur.com/Pij3ldK.gif")
+            pre_match_embed.add_field(name=f"{interaction.user.display_name}'s Champion", value=f"`{user_card['player_name']}` [OVR: {user_card['ovr']}]", inline=True)
+            pre_match_embed.add_field(name=f"{opponent_data.get('username', 'Unknown')}'s Champion", value=f"`{opponent_card['player_name']}` [OVR: {opponent_card['ovr']}]", inline=True)
             pre_match_embed.set_footer(text="The bell is about to ring!")
 
             await interaction.followup.send(embed=pre_match_embed)
@@ -233,7 +231,7 @@ class Ring(commands.Cog):
             for i in range(0, len(round_logs), batch_size):
                 batch = round_logs[i:i+batch_size]
                 
-                embed = discord.Embed(title=f"`Ring Match: {user_card['player_name']} vs. {opponent_card['player_name']}`", color=discord.Color.dark_orange())
+                embed = discord.Embed(title=f"`Ring Match: {user_card['player_name']} vs. {opponent_card['player_name']}`", color=discord.Color.magenta())
                 embed.description = "```" + "\n".join(batch) + "```"
                 await interaction.followup.send(embed=embed)
                 await asyncio.sleep(3)
