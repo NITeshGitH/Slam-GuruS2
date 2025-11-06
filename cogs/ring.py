@@ -217,7 +217,7 @@ class Ring(commands.Cog):
 
                 auto_win_embed = discord.Embed(
                     title="`Auto Win!`",
-                    description="Your opponent failed to build a full team with stars. You have been granted the win. You earned `{reward}` trophies.",
+                    description="Your opponent failed to build a full team with stars. You have been granted the win. You earned {reward} trophies.",
                     color=discord.Color.green()
                 )
                 auto_win_embed.add_field(name="Trophy Update", value=f"`Current trophies: {new_trophies} 🏆 - League: {league_info['name']}`", inline=False)
