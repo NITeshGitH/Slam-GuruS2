@@ -114,7 +114,6 @@ class Ring(commands.Cog):
                 await interaction.followup.send(f"You have already played your {daily_limit} ring matches for today. Please come back tomorrow!", ephemeral=True)
                 return
             
-            # Prepare the update payload for the end of the command
             update_payload["$set"] = {"last_ring_match_date": today.isoformat()}
             update_payload["$inc"] = {"ring_matches_today": 1}
 
@@ -122,7 +121,6 @@ class Ring(commands.Cog):
                 await interaction.followup.send(f"You need at least 3 cards in your inventory to participate in a ring match. You currently have {len(user_cards_list)}.", ephemeral=True)
                 return
 
-            # 4. Dropdown for user to select a card
             card_select_view = CardSelectView(user_cards_list, user_id)
             select_msg: discord.WebhookMessage | None = await interaction.followup.send(
                 f"{interaction.user.mention}, select your champion for the ring match:",
@@ -139,7 +137,22 @@ class Ring(commands.Cog):
                 await interaction.edit_original_response(content="Ring match canceled because you did not select a wrestler.", view=None)
                 return
 
-            # 5. & 6. Validate selected card and apply penalty if invalid
+            # Instead of deleting the message, edit it to show the selected card.
+            try:
+                if select_msg:
+                    selection_embed = discord.Embed(
+                        title="`Champion Selected!`",
+                        description=f"You have chosen **{user_card['player_name']}** to enter the ring!",
+                        color=discord.Color.blue()
+                    )
+                    selection_embed.set_thumbnail(url=user_card.get('card_image_url'))
+                    selection_embed.add_field(name="OVR", value=user_card.get('ovr', 0), inline=True)
+                    selection_embed.add_field(name="Style", value=user_card.get('style', 'N/A'), inline=True)
+                    selection_embed.set_footer(text="Finding a worthy opponent...")
+                    await interaction.edit_original_response(content=None, embed=selection_embed, view=None)
+            except (discord.HTTPException, discord.NotFound):
+                pass # If the message is gone for some reason, just continue.
+
             moves_count = sum(1 for move in user_card.get('moves', []) if move)
             if moves_count < 3:
                 penalty = 15
@@ -157,18 +170,18 @@ class Ring(commands.Cog):
                 )
                 penalty_embed.add_field(name="Penalty", value=f"You have lost **{penalty}** trophies for failing to field a valid competitor.")
                 penalty_embed.add_field(name="Trophy Update", value=f"Old: {current_trophies} 🏆\nNew: **{new_trophies}** 🏆")
-                await interaction.edit_original_response(content=None, embed=penalty_embed, view=None)
+                
+                # Since we may have already edited the original response, use followup.
+                await interaction.followup.send(embed=penalty_embed)
                 return
-
-            # Clean up the selection message
-            try:
-                if select_msg: await select_msg.delete()
-            except (discord.HTTPException, discord.NotFound):
-                pass
 
             # --- Find a valid opponent ---
             opponent_data = None
             opponent_card = None
+            
+            # Give a moment for the user to see their selection
+            await asyncio.sleep(2)
+
             for _ in range(5): # Try up to 5 times to find a valid opponent
                 potential_opponent_data = await self.find_opponent(user_id)
                 if not potential_opponent_data:
@@ -188,7 +201,7 @@ class Ring(commands.Cog):
                 if opponent_moves_count >= 3:
                     opponent_data = potential_opponent_data
                     opponent_card = potential_opponent_card
-                    break # Found a valid opponent
+                    break
 
             if not opponent_data or not opponent_card:
                 # 3. Auto-win if no opponent is found
@@ -202,11 +215,17 @@ class Ring(commands.Cog):
                 league_info = get_league_info(new_trophies)
 
                 auto_win_msg = (
-                    "Auto win, your opponent failed to build a full team with stars. You have been granted the win.\n"
+                    "Your opponent failed to build a full team with stars. You have been granted the win.\n"
                     f"You Earned **{reward}** trophies.\n\n"
                     f"Current trophies: **{new_trophies}** 🏆 - League: **{league_info['name']}**"
                 )
-                await interaction.followup.send(auto_win_msg)
+                auto_win_embed = discord.Embed(
+                    title="`Auto Win!`",
+                    description="Your opponent failed to build a full team with stars. You have been granted the win.",
+                    color=discord.Color.dark_green()
+                )
+                auto_win_embed.add_field(name="you Earned {reward}` trophies.", value="`Current trophies: {new_trophies} 🏆 - League: {league_info['name']}`", inline=False)
+                await interaction.followup.send(embed=auto_win_embed)
                 return
 
             # --- Pre-Match Embed ---
@@ -214,8 +233,17 @@ class Ring(commands.Cog):
                 title="`Ring Match Starting!`",
                 color=discord.Color.dark_orange()
             )
-            pre_match_embed.add_field(name=f"{interaction.user.display_name}'s Champion", value=f"`{user_card['player_name']}` [OVR: {user_card['ovr']}]", inline=True)
-            pre_match_embed.add_field(name=f"{opponent_data.get('username', 'Unknown')}'s Champion", value=f"`{opponent_card['player_name']}` [OVR: {opponent_card['ovr']}]", inline=True)
+
+            # Get opponent's Discord user object
+            opponent_user = await self.bot.fetch_user(int(opponent_data["user_id"]))
+            opponent_mention = opponent_user.mention if opponent_user else opponent_data.get('username', 'Unknown')
+
+            pre_match_embed.add_field(name=f"{interaction.user.mention}'s Champion", 
+                                     value=f"`{user_card['player_name']} [OVR: {user_card['ovr']}]`", 
+                                     inline=True)
+            pre_match_embed.add_field(name=f"{opponent_mention}'s Champion", 
+                                     value=f"`{opponent_card['player_name']} [OVR: {opponent_card['ovr']}]`", 
+                                     inline=True)
             pre_match_embed.set_footer(text="The bell is about to ring!")
 
             await interaction.followup.send(embed=pre_match_embed)
