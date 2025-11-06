@@ -214,17 +214,12 @@ class Ring(commands.Cog):
                 await users_collection.update_one({"user_id": user_id}, update_payload)
                 league_info = get_league_info(new_trophies)
 
-                auto_win_msg = (
-                    "Your opponent failed to build a full team with stars. You have been granted the win.\n"
-                    f"You Earned **{reward}** trophies.\n\n"
-                    f"Current trophies: **{new_trophies}** 🏆 - League: **{league_info['name']}**"
-                )
                 auto_win_embed = discord.Embed(
                     title="`Auto Win!`",
                     description="Your opponent failed to build a full team with stars. You have been granted the win.",
                     color=discord.Color.dark_green()
                 )
-                auto_win_embed.add_field(name="you Earned {reward}` trophies.", value="`Current trophies: {new_trophies} 🏆 - League: {league_info['name']}`", inline=False)
+                auto_win_embed.add_field(name="you Earned `{reward}` trophies.", value=f"`Current trophies: {new_trophies} 🏆 - League: {league_info['name']}`", inline=False)
                 await interaction.followup.send(embed=auto_win_embed)
                 return
 
