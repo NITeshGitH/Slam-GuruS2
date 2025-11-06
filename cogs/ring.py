@@ -107,15 +107,16 @@ class Ring(commands.Cog):
             matches_today = user_data.get("ring_matches_today", 0)
 
             if last_match_date != today:
-                matches_today = 0
+                matches_today = 1
+                update_payload["$set"] = {"last_ring_match_date": today.isoformat(), "ring_matches_today": 1}
+            else:
+                update_payload["$set"] = {"last_ring_match_date": today.isoformat()}
+                update_payload["$inc"] = {"ring_matches_today": 1}
 
             daily_limit = 6
             if matches_today >= daily_limit:
                 await interaction.followup.send(f"You have already played your {daily_limit} ring matches for today. Please come back tomorrow!", ephemeral=True)
                 return
-            
-            update_payload["$set"] = {"last_ring_match_date": today.isoformat()}
-            update_payload["$inc"] = {"ring_matches_today": 1}
 
             if len(user_cards_list) < 3:
                 await interaction.followup.send(f"You need at least 3 cards in your inventory to participate in a ring match. You currently have {len(user_cards_list)}.", ephemeral=True)
@@ -164,7 +165,7 @@ class Ring(commands.Cog):
                 await users_collection.update_one({"user_id": user_id}, update_payload)
 
                 penalty_embed = discord.Embed(
-                    title="Match Terminated: Invalid Card",
+                    title="`Match Terminated: Invalid Card`",
                     description=f"Your champion, **{user_card['player_name']}**, needs at least 3 moves trained to battle in the ring! Use `/train`.",
                     color=discord.Color.dark_red()
                 )
@@ -216,10 +217,10 @@ class Ring(commands.Cog):
 
                 auto_win_embed = discord.Embed(
                     title="`Auto Win!`",
-                    description="Your opponent failed to build a full team with stars. You have been granted the win.",
-                    color=discord.Color.dark_green()
+                    description="Your opponent failed to build a full team with stars. You have been granted the win. You earned `{reward}` trophies.",
+                    color=discord.Color.green()
                 )
-                auto_win_embed.add_field(name="you Earned `{reward}` trophies.", value=f"`Current trophies: {new_trophies} 🏆 - League: {league_info['name']}`", inline=False)
+                auto_win_embed.add_field(name="Trophy Update", value=f"`Current trophies: {new_trophies} 🏆 - League: {league_info['name']}`", inline=False)
                 await interaction.followup.send(embed=auto_win_embed)
                 return
 
@@ -266,13 +267,13 @@ class Ring(commands.Cog):
             old_league_info = get_league_info(current_trophies)
 
             if is_win:
-                result_title = "🎉 You Won! 🎉"
+                result_title = "`🎉 You Won! 🎉`"
                 result_color = discord.Color.green()
-                result_desc = f"You defeated **{opponent_card['player_name']}** and earned **{abs(trophy_change)}** trophies."
+                result_desc = f"You defeated `{opponent_card['player_name']}` and earned `{abs(trophy_change)}` trophies."
             else:
-                result_title = "💔 You Lost! 💔"
-                result_color = discord.Color.red()
-                result_desc = f"You were defeated by **{opponent_card['player_name']}** and lost **{abs(trophy_change)}** trophies."
+                result_title = "`💔 You Lost! 💔`"
+                result_color = discord.Color.light_embed()
+                result_desc = f"You were defeated by `{opponent_card['player_name']}` and lost `{abs(trophy_change)}` trophies."
 
             new_trophies = max(0, current_trophies + trophy_change)
             new_league_info = get_league_info(new_trophies)
@@ -324,16 +325,16 @@ class Ring(commands.Cog):
             result_embed.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
             
             trophy_field_value = (
-                f"Old: {current_trophies} 🏆\n"
-                f"New: **{new_trophies}** 🏆"
+                f"`Old: {current_trophies} 🏆` "
+                f"`New: {new_trophies} 🏆`"
             )
-            result_embed.add_field(name="Trophy Update", value=trophy_field_value, inline=True)
+            result_embed.add_field(name="`Trophy Update`", value=trophy_field_value, inline=True)
 
             league_field_value = (
-                f"Old: {old_league_info['name']}\n"
-                f"New: **{new_league_info['name']}**"
+                f"`Old: {old_league_info['name']}` "
+                f"`New: {new_league_info['name']}`"
             )
-            result_embed.add_field(name="League", value=league_field_value, inline=True)
+            result_embed.add_field(name="`League`", value=league_field_value, inline=False)
             result_embed.set_thumbnail(url=new_league_info['icon_url'])
 
             # Promotion/Demotion message
