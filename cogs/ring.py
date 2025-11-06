@@ -13,8 +13,6 @@ from .gameplay_utils import CardSelectView, Fighter
 
 logger = logging.getLogger(__name__)
 
-# Using a list of dictionaries makes the data more readable and less error-prone
-# as you don't have to rely on index order.
 LEAGUES = [
     {"name": "Unranked", "min_trophies": 0, "max_trophies": 399, "icon_url": "https://i.imgur.com/vYvQhjC.png"},
     {"name": "Bronze III", "min_trophies": 400, "max_trophies": 499, "icon_url": "https://i.imgur.com/6Jnkc43.png"},
@@ -71,19 +69,16 @@ class Ring(commands.Cog):
         ovr_diff = user_ovr - opponent_ovr
 
         if is_win:
-            # Win: Base 30 trophies, adjusted by OVR diff
-            # Gain more for beating a stronger opponent, less for a weaker one.
             base_gain = 30
-            adjustment = -int(ovr_diff * 0.5) # -0.5 trophies per OVR point difference
+            adjustment = -int(ovr_diff * 0.5) 
             trophy_change = base_gain + adjustment
-            return random.randint(max(20, trophy_change - 2), min(40, trophy_change + 2)) # Clamp and add randomness
+            return random.randint(max(20, trophy_change - 2), min(40, trophy_change + 2)) 
         else:
-            # Loss: Base -20 trophies, adjusted by OVR diff
-            # Lose less against a stronger opponent, more against a weaker one.
+            
             base_loss = -20
-            adjustment = -int(ovr_diff * 0.5) # -0.5 trophies per OVR point difference
+            adjustment = -int(ovr_diff * 0.5)
             trophy_change = base_loss - adjustment
-            return random.randint(max(-30, trophy_change - 2), min(-10, trophy_change + 2)) # Clamp and add randomness
+            return random.randint(max(-30, trophy_change - 2), min(-10, trophy_change + 2)) 
 
 
     @app_commands.command(name="ring", description="Enter the ring for a solo PvE match to earn trophies and climb the leagues.")
@@ -237,16 +232,12 @@ class Ring(commands.Cog):
             batch_size = 5
             for i in range(0, len(round_logs), batch_size):
                 batch = round_logs[i:i+batch_size]
-                round_start = i + 1
-                round_end = i + len(batch)
                 
-                embed = discord.Embed(title=f"Ring Match: {user_card['player_name']} vs. {opponent_card['player_name']} (Rounds {round_start}-{round_end})", color=discord.Color.blue())
+                embed = discord.Embed(title=f"`Ring Match: {user_card['player_name']} vs. {opponent_card['player_name']}`", color=discord.Color.dark_orange())
                 embed.description = "```" + "\n".join(batch) + "```"
                 await interaction.followup.send(embed=embed)
-                await asyncio.sleep(1) # Small delay between embeds
+                await asyncio.sleep(3)
 
-            # --- Determine Winner & Calculate Trophies ---
-            # The winner is determined by who has health remaining.
             is_win = handler.fighter1.health > 0 and handler.fighter2.health <= 0
             trophy_change = self.calculate_trophy_change(is_win, user_card['ovr'], opponent_card['ovr'])
 
