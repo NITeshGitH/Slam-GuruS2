@@ -120,7 +120,7 @@ class Ring(commands.Cog):
             batch = rounds_data[i:i+batch_size]
             
             embed = discord.Embed(
-                title=f"🥊 Ring Match: {fighter1_name} vs. {fighter2_name}",
+                title=f"`🥊 Ring Match: {fighter1_name} vs. {fighter2_name}`",
                 color=discord.Color.from_rgb(220, 20, 60),
                 timestamp=datetime.now(timezone.utc)
             )
@@ -165,7 +165,7 @@ class Ring(commands.Cog):
                         )
                 elif round_data["round_num"] > 0:
                     # Round display
-                    round_text = f"**Round {round_data['round_num']}**\n\n"
+                    round_text = f"\n"
                     
                     # Actions
                     if round_data["actions"]:
@@ -207,14 +207,14 @@ class Ring(commands.Cog):
                                 hp_bar_1 = self.create_progress_bar(f1_hp, 1000, 8)
                                 hp_bar_2 = self.create_progress_bar(f2_hp, 1000, 8)
                                 
-                                round_text += f"\n📊 **Status:**\n"
-                                round_text += f"**{fighter1_name}:** HP {f1_hp} {hp_bar_1} | 🔥 {f1_momentum}\n"
-                                round_text += f"**{fighter2_name}:** HP {f2_hp} {hp_bar_2} | 🔥 {f2_momentum}"
+                                round_text += f"\n`📊 Status:`\n"
+                                round_text += f"`{fighter1_name}: ❤️:{f1_hp} {hp_bar_1}|⚡:{f1_stamina}|🔥:{f1_momentum}`\n"
+                                round_text += f"`{fighter2_name}: ❤️:{f2_hp} {hp_bar_2}|⚡:{f2_stamina}|🔥:{f2_momentum}`"
                             except (IndexError, ValueError):
                                 pass
                     
                     embed.add_field(
-                        name=f"🔔 Round {round_data['round_num']}",
+                        name=f"`🔔 Round {round_data['round_num']}`",
                         value=round_text,
                         inline=False
                     )
@@ -225,13 +225,13 @@ class Ring(commands.Cog):
                 if "WINNER" in winner_text:
                     winner_name = winner_text.split("WINNER: ")[1].replace("**", "")
                     embed.add_field(
-                        name="🏆 Match Result",
+                        name="`🏆 Match Result`",
                         value=f"**{winner_name}** has won the match!",
                         inline=False
                     )
                 else:
                     embed.add_field(
-                        name="⏰ Match Result",
+                        name="`⏰ Match Result`",
                         value="The match has ended due to time limit!",
                         inline=False
                     )
