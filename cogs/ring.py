@@ -127,14 +127,11 @@ class Ring(commands.Cog):
             
             for round_data in batch:
                 if round_data["round_num"] == 0 and "Initial Status" in str(round_data.get("status", "")):
-                    # Initial status display
                     status_lines = round_data["status"].split("\n")
                     if len(status_lines) >= 3:
-                        # Parse fighter 1 stats
                         f1_stats = status_lines[1]
                         f2_stats = status_lines[2]
                         
-                        # Extract HP, Stamina, Momentum using basic parsing
                         f1_hp = int(f1_stats.split("HP ")[1].split(",")[0])
                         f1_stamina = int(f1_stats.split("Stamina ")[1].split(",")[0])
                         f1_momentum = int(f1_stats.split("Momentum ")[1])
@@ -150,16 +147,16 @@ class Ring(commands.Cog):
                         stamina_bar_2 = self.create_progress_bar(f2_stamina, 100, 8)
                         
                         embed.add_field(
-                            name="⚔️ Initial Status",
+                            name="`⚔️ Initial Status`",
                             value=(
                                 f"**{fighter1_name}**\n"
-                                f"❤️ HP: {f1_hp}/1000 {hp_bar_1}\n"
-                                f"⚡ Stamina: {f1_stamina}/100 {stamina_bar_1}\n"
-                                f"🔥 Momentum: {f1_momentum}\n\n"
+                                f"`❤️ HP: {f1_hp}/1000 {hp_bar_1}`\n"
+                                f"`⚡ Stamina: {f1_stamina}/100 {stamina_bar_1}`\n"
+                                f"`🔥 Momentum: {f1_momentum}`\n\n"
                                 f"**{fighter2_name}**\n"
-                                f"❤️ HP: {f2_hp}/1000 {hp_bar_2}\n"
-                                f"⚡ Stamina: {f2_stamina}/100 {stamina_bar_2}\n"
-                                f"🔥 Momentum: {f2_momentum}"
+                                f"`❤️ HP: {f2_hp}/1000 {hp_bar_2}`\n"
+                                f"`⚡ Stamina: {f2_stamina}/100 {stamina_bar_2}`\n"
+                                f"`🔥 Momentum: {f2_momentum}`"
                             ),
                             inline=False
                         )
@@ -418,11 +415,11 @@ class Ring(commands.Cog):
             opponent_user = await self.bot.fetch_user(int(opponent_data["user_id"]))
             opponent_mention = opponent_user.mention if opponent_user else opponent_data.get('username', 'Unknown')
 
-            pre_match_embed.add_field(name=f"{interaction.user.mention}'s Champion", 
-                                     value=f"`{user_card['player_name']} [OVR: {user_card['ovr']}]`", 
+            pre_match_embed.add_field(name="Your Champion", 
+                                     value=f"{interaction.user.mention}\n`{user_card['player_name']} [OVR: {user_card['ovr']}]`", 
                                      inline=True)
-            pre_match_embed.add_field(name=f"{opponent_mention}'s Champion", 
-                                     value=f"`{opponent_card['player_name']} [OVR: {opponent_card['ovr']}]`", 
+            pre_match_embed.add_field(name="Opponent's Champion", 
+                                     value=f"{opponent_mention}\n`{opponent_card['player_name']} [OVR: {opponent_card['ovr']}]`", 
                                      inline=True)
             pre_match_embed.set_footer(text="The bell is about to ring!")
 
@@ -449,17 +446,19 @@ class Ring(commands.Cog):
             current_trophies = user_data.get("trophies", 400) # Default to 400 for new players
             old_league_info = get_league_info(current_trophies)
 
-            if is_win:
-                result_title = "`🎉 You Won! 🎉`"
-                result_color = discord.Color.green()
-                result_desc = f"You defeated `{opponent_card['player_name']}` and earned `{abs(trophy_change)}` trophies."
-            else:
-                result_title = "`💔 You Lost! 💔`"
-                result_color = discord.Color.light_embed()
-                result_desc = f"You were defeated by `{opponent_card['player_name']}` and lost `{abs(trophy_change)}` trophies."
-
             new_trophies = max(0, current_trophies + trophy_change)
             new_league_info = get_league_info(new_trophies)
+            
+            if is_win:
+                result_title = "Match Result"
+                result_color = discord.Color.green()
+                result_desc = f"Match complete, you defeated **{opponent_card['player_name']}** and earned **{abs(trophy_change)}** trophies."
+                result_emoji = "🎉"
+            else:
+                result_title = "Match Result"
+                result_color = discord.Color.red()
+                result_desc = f"Match complete, you were defeated by **{opponent_card['player_name']}** and lost **{abs(trophy_change)}** trophies."
+                result_emoji = "💔"
 
             # --- Milestone Reward Logic ---
             milestone_reward = 0
@@ -507,17 +506,11 @@ class Ring(commands.Cog):
             )
             result_embed.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
             
-            trophy_field_value = (
-                f"`Old: {current_trophies} 🏆` "
-                f"`New: {new_trophies} 🏆`"
-            )
-            result_embed.add_field(name="`Trophy Update`", value=trophy_field_value, inline=True)
-
-            league_field_value = (
-                f"`Old: {old_league_info['name']}` "
-                f"`New: {new_league_info['name']}`"
-            )
-            result_embed.add_field(name="`League`", value=league_field_value, inline=False)
+            # Clean single-line status display
+            trophy_change_display = f"+{abs(trophy_change)}" if is_win else f"-{abs(trophy_change)}"
+            current_status = f"**Current Trophies:** {new_trophies} 🏆 ({trophy_change_display}) - **League:** {new_league_info['name']}"
+            
+            result_embed.add_field(name="", value=current_status, inline=False)
             result_embed.set_thumbnail(url=new_league_info['icon_url'])
 
             # Promotion/Demotion message
@@ -526,7 +519,7 @@ class Ring(commands.Cog):
                     result_embed.add_field(name="🏆 Promotion Bonus!", value=f"You earned **{milestone_reward:,}** coins for reaching a new league!", inline=False)
                     result_embed.set_footer(text=promotion_message)
                 elif new_trophies > current_trophies: # Subsequent promotion
-                    result_embed.set_footer(text=f"Congratulations on your promotion to {new_league_info['name']}!")
+                    result_embed.set_footer(text=f"Congratulations on your promotion to {new_league_info['name']}! {result_emoji}")
                 else: # Demotion
                     result_embed.set_footer(text=f"You've been demoted to {new_league_info['name']}.")
 

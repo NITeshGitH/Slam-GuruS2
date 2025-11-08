@@ -94,8 +94,11 @@ class RingBattleHandler:
         """AI logic for player's card in simulation"""
         # This is a simplified version of SmartPVEAI for the player's side in the simulation
         health_ratio = fighter.health / fighter.max_health
+        stam = fighter.stamina
 
-        if health_ratio > 0.6:
+        if stam < 20:
+            approach = "Rest/Counter"
+        elif health_ratio > 0.6:
             approach = random.choice(["Strike", "Grapple"])
         elif health_ratio < 0.3:
             approach = "Rest/Counter"
@@ -110,6 +113,8 @@ class RingBattleHandler:
                 move_index = random.choice(move_indices)
 
         push_pace = (fighter.stamina > 60 and random.random() < 0.3)
+        if fighter.stamina < 35:
+            push_pace = False
         finisher = (fighter.momentum >= 5 and random.random() < 0.6)
 
         return approach, move_index, push_pace, finisher
@@ -152,19 +157,70 @@ class RingBattleHandler:
             logger.debug(f"{attacker.name}: selected_move_index {attacker.selected_move_index}")
 
             move_data = attacker.card.get("moves", [])[attacker.selected_move_index]
+            
+            # --- STAMINA COSTS & GATING ---
+            # Baseline costs by approach; Rest/Counter is cheap, Grapple is heavier.
+            approach = getattr(attacker, "current_approach", None) or "Strike"
+            base_cost = {"Strike": 10, "Grapple": 14, "Rest/Counter": 4}.get(approach, 10)
+            
+            # Pushing pace costs extra
+            if getattr(attacker, "push_the_pace", False):
+                base_cost += 6
+            
+            # Too tired? If stamina is very low, significantly nerf damage or force a light action.
+            exhausted = attacker.stamina < 15
+            
+            # Deduct stamina (clamped to 0)
+            attacker.stamina = max(0, attacker.stamina - base_cost)
+            
+            # --- DAMAGE CALCULATION ---
             base_damage = random.randint(30, 80)
+            
+            # Scale damage by stamina (0.5x at 0 stamina → 1.0x at 100 stamina)
+            stamina_mod = 0.5 + (attacker.stamina / 200.0)
+            if exhausted:
+                stamina_mod *= 0.8  # extra hit when fully gassed
+            
             momentum_mod = 1.0 + (attacker.momentum * 0.05)
-            damage = int(base_damage * momentum_mod)
+            damage = int(base_damage * stamina_mod * momentum_mod)
+            
             defender.health -= damage
             attacker.adjust_momentum(damage // 25)
             logs.append(f"{attacker.name} uses {move_data.get('name', 'Inactive')} for {damage} damage!")
         return logs
 
     def _update_round_stats(self):
-        self.fighter1.recover_stamina()
-        self.fighter2.recover_stamina()
-        if self.fighter1.momentum > self.fighter2.momentum: self.fighter2.adjust_momentum(-1)
-        elif self.fighter2.momentum > self.fighter1.momentum: self.fighter1.adjust_momentum(-1)
+        """Update stats at the end of each round"""
+        # Natural round-end recovery tuned by approach
+        for f in (self.fighter1, self.fighter2):
+            # Baseline passive recovery
+            passive = 6
+            # Bonus if resting, penalty if pushing
+            if getattr(f, "current_approach", "") == "Rest/Counter":
+                passive += 6
+            if getattr(f, "push_the_pace", False):
+                passive = max(2, passive - 4)
+            # Apply and clamp
+            f.stamina = min(100, f.stamina + passive)
+
+        # --- Momentum dynamics ---
+        self._apply_momentum_decay_and_rubberband()
+
+    def _apply_momentum_decay_and_rubberband(self):
+        # Natural decay toward 0
+        for f in (self.fighter1, self.fighter2):
+            if f.momentum > 0:
+                f.adjust_momentum(-1)
+
+        # Rubber-band: the *leader* loses 1 more, not the trailer.
+        if self.fighter1.momentum > self.fighter2.momentum:
+            self.fighter1.adjust_momentum(-1)
+        elif self.fighter2.momentum > self.fighter1.momentum:
+            self.fighter2.adjust_momentum(-1)
+
+        # Hard clamp in [0, 10] (assuming Fighter.adjust_momentum clamps; if not, clamp here)
+        for f in (self.fighter1, self.fighter2):
+            f.momentum = max(0, min(10, f.momentum))
 
     def _get_status_text(self, round_num):
         header = f"**Status after Round {round_num}:**" if round_num > 0 else "**Initial Status:**"
