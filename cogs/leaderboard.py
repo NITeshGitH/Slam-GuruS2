@@ -141,7 +141,7 @@ class LeaderboardDatabaseService:
             {"$match": {"user_id": user_id}},
             {"$project": {"team_value": {"$ifNull": [{"$sum": "$selected_cards.sale_value"}, 0]}}}
         ]
-        cursor = cast(AsyncIOMotorLatentCommandCursor, db.users.aggregate(pipeline))
+        cursor = cast(AsyncIOMotorLatentCommandCursor, await db.users.aggregate(pipeline))
         result = await cursor.to_list(length=1)
         if not result:
             return None, 0
@@ -154,7 +154,7 @@ class LeaderboardDatabaseService:
             {"$match": {"team_value": {"$gt": user_team_value}}},
             {"$count": "count"}
         ]
-        count_cursor = cast(AsyncIOMotorLatentCommandCursor, db.users.aggregate(higher_count_pipeline))
+        count_cursor = cast(AsyncIOMotorLatentCommandCursor, await db.users.aggregate(higher_count_pipeline))
         count_result = await count_cursor.to_list(length=1)
         higher_count = count_result[0]['count'] if count_result else 0
 

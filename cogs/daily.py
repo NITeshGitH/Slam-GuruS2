@@ -695,8 +695,18 @@ class Daily(commands.Cog):
                     next_weekly_time = next_weekly_time.replace(tzinfo=timezone.utc)
                 
                 if now < next_weekly_time:
-                    time_remaining = next_weekly_time - now
-                    await interaction.followup.send(f"Your next weekly card is available in **{time_remaining.days}d {time_remaining.seconds//3600}h**.", ephemeral=True)
+                    remaining = next_weekly_time - now
+                    days = remaining.days
+                    hours, remainder = divmod(remaining.seconds, 3600)
+                    minutes, _ = divmod(remainder, 60)
+                    
+                    cooldown_embed = discord.Embed(
+                        title="`Weekly Cooldown`",
+                        description=f"You can claim your next weekly card in **{days}d {hours}h {minutes}m**.",
+                        color=discord.Color.blue()
+                    )
+                    cooldown_embed.set_thumbnail(url="https://i.imgur.com/Pij3ldK.gif")
+                    await interaction.followup.send(embed=cooldown_embed)
                     return
 
             selected_card = await self.select_random_card(WEEKLY_REWARD_OVR, WEEKLY_REWARD_OVR)
@@ -754,8 +764,18 @@ class Daily(commands.Cog):
                     next_monthly_time = next_monthly_time.replace(tzinfo=timezone.utc)
                 
                 if now < next_monthly_time:
-                    time_remaining = next_monthly_time - now
-                    await interaction.followup.send(f"Your next monthly card is available in **{time_remaining.days}d {time_remaining.seconds//3600}h**.", ephemeral=True)
+                    remaining = next_monthly_time - now
+                    days = remaining.days
+                    hours, remainder = divmod(remaining.seconds, 3600)
+                    minutes, _ = divmod(remainder, 60)
+                    
+                    cooldown_embed = discord.Embed(
+                        title="`Monthly Cooldown`",
+                        description=f"You can claim your next monthly card in **{days}d {hours}h {minutes}m**.",
+                        color=discord.Color.dark_gold()
+                    )
+                    cooldown_embed.set_thumbnail(url="https://i.imgur.com/Pij3ldK.gif")
+                    await interaction.followup.send(embed=cooldown_embed)
                     return
 
             selected_card = await self.select_random_card(MONTHLY_REWARD_OVR, MONTHLY_REWARD_OVR)
