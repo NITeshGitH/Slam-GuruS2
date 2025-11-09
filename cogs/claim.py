@@ -9,11 +9,7 @@ from motor.motor_asyncio import AsyncIOMotorCursor
 from pymongo.results import UpdateResult
 import asyncio
 from db import db
-from config import (
-    CARD_INVENTORY_LIMIT,
-    MAX_DROPDOWN_OPTIONS,
-    check_rate_limit
-)
+from config import CARD_INVENTORY_LIMIT, MAX_DROPDOWN_OPTIONS, check_rate_limit
 from discord import app_commands
 from discord.ext import commands
 from discord.ui import Button, Select, View
@@ -619,7 +615,7 @@ class Claim(commands.Cog):
                     seconds = int(remaining.total_seconds() % 60)
                     
                     cooldown_embed = discord.Embed(
-                        title="Claim Cooldown",
+                        title="`Claim Cooldown`",
                         description=f"You need to wait **{minutes}m {seconds}s** before claiming again!",
                         color=discord.Color.red()
                     )
@@ -678,7 +674,7 @@ class Claim(commands.Cog):
                     success = await ClaimDatabaseService.update_user_balance(user_id, selling_price)
                     
                     auto_sell_embed = discord.Embed(
-                        title="Inventory Full - Card Auto-Sold",
+                        title="`Inventory Full - Card Auto-Sold`",
                         description=f"Your inventory is over the display limit (25+ cards). The card you claimed, **{selected_card['player_name']}**, has been automatically sold.",
                         color=discord.Color.orange()
                     )

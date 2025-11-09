@@ -26,6 +26,30 @@ STREAK_BREAK_HOURS = DAILY_COOLDOWN_HOURS * 2
 DAILY_REWARD_COINS = 5000
 DAILY_REWARD_XP = 10
 DEFAULT_CARD_MOVES = []
+WEEKLY_COOLDOWN_DAYS = 7
+MONTHLY_COOLDOWN_DAYS = 30
+WEEKLY_REWARD_OVR = 85
+MONTHLY_REWARD_OVR = 87
+
+def create_card_dict(base_card, card_id, level):
+    """Creates a new card dictionary."""
+    return {
+        "_id": card_id,
+        "player_name": base_card["player_name"],
+        "ovr": base_card["ovr"],
+        "pow": base_card["pow"],
+        "tgh": base_card["tgh"],
+        "spd": base_card["spd"],
+        "cha": base_card["cha"],
+        "value": base_card["value"],
+        "sale_value": base_card["sale_value"],
+        "total_attribute": base_card["total_attribute"],
+        "card_image_url": base_card["card_image_url"],
+        "card_type": base_card["card_type"],
+        "level": level,
+        "style": base_card["style"],
+        "moves": DEFAULT_CARD_MOVES,
+    }
 
 # Decorator for database operation retries
 def with_database_retry(max_retries=3, retry_delay=1.0):
@@ -483,7 +507,7 @@ class Daily(commands.Cog):
                     
                     cooldown_embed = discord.Embed(
                         title="`Daily Cooldown`",
-                        description=f"⏳ You must wait **{hours}h {minutes}m {seconds}s** for your next daily bonus!",
+                        description=f"You can claim your next daily bonus in **{hours}h {minutes}m {seconds}s**.",
                         color=discord.Color.blue()
                     )
                     cooldown_embed.set_thumbnail(url="https://i.imgur.com/Pij3ldK.gif")
@@ -568,7 +592,7 @@ class Daily(commands.Cog):
                     )
                     daily_embed.set_footer(text=f"Get an 82+ OVR card for every 7 day streak | Next daily in 24h")
                     await interaction.followup.send(embed=daily_embed)
-                    
+
                     # Then send the special card embed
                     card_embed = discord.Embed(
                         title=f"`{selected_card['player_name']}`",
@@ -658,6 +682,125 @@ class Daily(commands.Cog):
                 "An error occurred while processing your daily rewards. Please try again.",
                 ephemeral=True
             )
+
+    @app_commands.command(name="weekly", description="Claim your free weekly superstar card!")
+    @check_maintenance()
+    async def weekly(self, interaction: discord.Interaction):
+        user_id = str(interaction.user.id)
+        now = datetime.now(timezone.utc)
+
+        try:
+            if not await check_rate_limit(user_id, "weekly", 1, COMMAND_THROTTLE):
+                await interaction.response.send_message("Please wait a moment before using this command again.", ephemeral=True)
+                return
+
+            await interaction.response.defer(thinking=True)
+
+            user_data = await DailyDatabaseService.get_user_data(user_id)
+            if not user_data:
+                await interaction.followup.send("You don't have an account. Please use the `/reset` command to create one.", ephemeral=True)
+                return
+
+            next_weekly_time = user_data.get("next_weekly_time") if isinstance(user_data, dict) else None
+            if next_weekly_time:
+                if next_weekly_time.tzinfo is None:
+                    next_weekly_time = next_weekly_time.replace(tzinfo=timezone.utc)
+                
+                if now < next_weekly_time:
+                    time_remaining = next_weekly_time - now
+                    await interaction.followup.send(f"Your next weekly card is available in **{time_remaining.days}d {time_remaining.seconds//3600}h**.", ephemeral=True)
+                    return
+
+            selected_card = await self.select_random_card(WEEKLY_REWARD_OVR, WEEKLY_REWARD_OVR)
+            if not selected_card:
+                await interaction.followup.send("Sorry, no weekly reward cards are available right now. Please try again later.", ephemeral=True)
+                return
+
+            next_claim = now + timedelta(days=WEEKLY_COOLDOWN_DAYS)
+            await db.users.update_one({"user_id": user_id}, {"$set": {"next_weekly_time": next_claim}})
+
+            card_embed = discord.Embed(
+                title=f"`{selected_card['player_name']}`",
+                description=f"**Level:** 100 <:levelup:1345742085944246322>",
+                color=discord.Color.purple()
+            )
+            if 'card_image_url' in selected_card and selected_card['card_image_url']:
+                card_embed.set_image(url=selected_card['card_image_url'])
+
+            user_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
+            view = StreakBonusView(selected_card, interaction, user_cards)
+            view.card_data = create_card_dict(selected_card, 0, 100)
+
+            message = await interaction.followup.send(
+                content=f"`🎁 WEEKLY REWARD! 🎁`\n{interaction.user.mention}, you've received **{selected_card['player_name']}**! Choose an action below.",
+                embed=card_embed,
+                view=view
+            )
+            view.message = message
+
+        except Exception as e:
+            logger.error(f"Error in weekly command: {e}", exc_info=True)
+            await interaction.followup.send("An error occurred while processing your weekly reward.", ephemeral=True)
+
+    @app_commands.command(name="monthly", description="Claim your free monthly superstar card!")
+    @check_maintenance()
+    async def monthly(self, interaction: discord.Interaction):
+        user_id = str(interaction.user.id)
+        now = datetime.now(timezone.utc)
+
+        try:
+            if not await check_rate_limit(user_id, "monthly", 1, COMMAND_THROTTLE):
+                await interaction.response.send_message("Please wait a moment before using this command again.", ephemeral=True)
+                return
+
+            await interaction.response.defer(thinking=True)
+
+            user_data = await DailyDatabaseService.get_user_data(user_id)
+            if not user_data:
+                await interaction.followup.send("You don't have an account. Please use the `/reset` command to create one.", ephemeral=True)
+                return
+
+            next_monthly_time = user_data.get("next_monthly_time") if isinstance(user_data, dict) else None
+            if next_monthly_time:
+                if next_monthly_time.tzinfo is None:
+                    next_monthly_time = next_monthly_time.replace(tzinfo=timezone.utc)
+                
+                if now < next_monthly_time:
+                    time_remaining = next_monthly_time - now
+                    await interaction.followup.send(f"Your next monthly card is available in **{time_remaining.days}d {time_remaining.seconds//3600}h**.", ephemeral=True)
+                    return
+
+            selected_card = await self.select_random_card(MONTHLY_REWARD_OVR, MONTHLY_REWARD_OVR)
+            if not selected_card:
+                await interaction.followup.send("Sorry, no monthly reward cards are available right now. Please try again later.", ephemeral=True)
+                return
+
+            next_claim = now + timedelta(days=MONTHLY_COOLDOWN_DAYS)
+            await db.users.update_one({"user_id": user_id}, {"$set": {"next_monthly_time": next_claim}})
+
+            card_embed = discord.Embed(
+                title=f"`{selected_card['player_name']}`",
+                description=f"**Level:** 100 <:levelup:1345742085944246322>",
+                color=discord.Color.dark_gold()
+            )
+            if 'card_image_url' in selected_card and selected_card['card_image_url']:
+                card_embed.set_image(url=selected_card['card_image_url'])
+
+            user_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
+            view = StreakBonusView(selected_card, interaction, user_cards)
+            view.card_data = create_card_dict(selected_card, 0, 100)
+
+            message = await interaction.followup.send(
+                content=f"`💎 MONTHLY REWARD! 💎`\n{interaction.user.mention}, you've received **{selected_card['player_name']}**! Choose an action below.",
+                embed=card_embed,
+                view=view
+            )
+            view.message = message
+
+        except Exception as e:
+            logger.error(f"Error in monthly command: {e}", exc_info=True)
+            await interaction.followup.send("An error occurred while processing your monthly reward.", ephemeral=True)
+
 
 async def setup(bot):
     await bot.add_cog(Daily(bot))

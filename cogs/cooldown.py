@@ -177,6 +177,40 @@ class Cooldown(commands.Cog):
                 logger.error(traceback.format_exc())
                 cooldown_list.append("Daily: `❓ Error`")
 
+            # Check weekly cooldown
+            try:
+                next_weekly_time = user_data.get("next_weekly_time") if isinstance(user_data, dict) else None
+                if next_weekly_time:
+                    if next_weekly_time.tzinfo is None:
+                        next_weekly_time = next_weekly_time.replace(tzinfo=timezone.utc)
+                    if current_time < next_weekly_time:
+                        ready_time = int(next_weekly_time.timestamp())
+                        cooldown_list.append(f"**Weekly**: 🕒 <t:{ready_time}:R>")
+                    else:
+                        cooldown_list.append("**Weekly**: `✅ Ready`")
+                else:
+                    cooldown_list.append("**Weekly**: `✅ Ready`")
+            except Exception as e:
+                logger.error(f"Error checking weekly cooldown: {e}", exc_info=True)
+                cooldown_list.append("Weekly: `❓ Error`")
+
+            # Check monthly cooldown
+            try:
+                next_monthly_time = user_data.get("next_monthly_time") if isinstance(user_data, dict) else None
+                if next_monthly_time:
+                    if next_monthly_time.tzinfo is None:
+                        next_monthly_time = next_monthly_time.replace(tzinfo=timezone.utc)
+                    if current_time < next_monthly_time:
+                        ready_time = int(next_monthly_time.timestamp())
+                        cooldown_list.append(f"**Monthly**: 🕒 <t:{ready_time}:R>")
+                    else:
+                        cooldown_list.append("**Monthly**: `✅ Ready`")
+                else:
+                    cooldown_list.append("**Monthly**: `✅ Ready`")
+            except Exception as e:
+                logger.error(f"Error checking monthly cooldown: {e}", exc_info=True)
+                cooldown_list.append("Monthly: `❓ Error`")
+
             # Check ring cooldown
             try:
                 daily_limit = 6

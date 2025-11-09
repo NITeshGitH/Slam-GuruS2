@@ -5,8 +5,8 @@ import asyncio
 import random
 import logging
 import time
-from typing import Dict, List, Optional, Set
 from db import db
+from typing import Dict, List, Optional, Set
 from trivia_questions import TRIVIA_QUESTIONS
 from utilss.checks import check_maintenance
 from utilss.history import log_claim_action

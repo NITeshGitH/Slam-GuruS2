@@ -8,7 +8,8 @@ import traceback
 import asyncio
 from typing import Optional
 from functools import wraps
-from config import users_collection, check_rate_limit
+from db import db
+from config import check_rate_limit
 
 logger = logging.getLogger(__name__)
 
@@ -51,13 +52,13 @@ class SpinDatabaseService:
     @with_database_retry()
     async def get_user_data(user_id):
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
     
     @staticmethod
     @with_database_retry()
     async def update_user_rewards(user_id, xp_star, wcoins):
         """Update user rewards with retry mechanism"""
-        return await users_collection.update_one(
+        return await db.users.update_one(
             {"user_id": user_id},
             {"$inc": {"xp_star": xp_star, "balance": wcoins}}
         )
@@ -66,7 +67,7 @@ class SpinDatabaseService:
     @with_database_retry()
     async def update_spin_cooldown(user_id, next_spin_time):
         """Update user's next spin time"""
-        return await users_collection.update_one(
+        return await db.users.update_one(
             {"user_id": user_id},
             {"$set": {"next_spin_time": next_spin_time}}
         )
@@ -110,7 +111,7 @@ class Spin(commands.Cog):
                 return
             
             # Check if the user is on cooldown
-            next_spin_time = user_data.get("next_spin_time")
+            next_spin_time = user_data.get("next_spin_time") if isinstance(user_data, dict) else None
             if next_spin_time:
                 # Convert to naive datetime if timezone-aware
                 if next_spin_time.tzinfo is not None:

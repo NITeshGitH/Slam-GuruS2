@@ -1,6 +1,7 @@
 import discord
 from discord.ui import Button, View, Select
-from config import users_collection, active_sell_transactions
+from db import db
+from config import active_sell_transactions
 import logging
 from utils import synchronize_selected_cards
 from typing import Optional
@@ -51,9 +52,9 @@ class SellCardView(View):
 
         try:
             user_id = str(interaction.user.id)
-            user_data = await users_collection.find_one({"user_id": user_id})
-            if not user_data:
-                await interaction.response.send_message("User data not found!", ephemeral=True)
+            user_data = await db.users.find_one({"user_id": user_id})
+            if not isinstance(user_data, dict):
+                await interaction.followup.send("User data not found!", ephemeral=True)
                 return
 
             card_id = self.card_data.get("_id")
@@ -61,7 +62,7 @@ class SellCardView(View):
             card_style = self.card_data.get("style", "")
             card_type = self.card_data.get("card_type", "")
 
-            card_to_sell = next((card for card in user_data.get("cards", []) if card.get("_id") == card_id and card.get("player_name") == player_name and card.get("style", "") == card_style and card.get("card_type", "") == card_type), None)
+            card_to_sell = next((card for card in user_data.get("cards", []) if card.get("_id") == card_id and card.get("player_name") == player_name and card.get("style", "") == card_style and card.get("card_type", "") == card_type), None) # type: ignore
 
             if not card_to_sell:
                 await interaction.followup.send("Card not found in your collection!", ephemeral=True)
@@ -82,7 +83,7 @@ class SellCardView(View):
             for i, card in enumerate(updated_cards):
                 card["_id"] = i
 
-            await users_collection.update_one(
+            await db.users.update_one(
                 {"user_id": user_id},
                 {
                     "$set": {

@@ -67,6 +67,8 @@ class ResetDatabaseService:
             "next_slots_time": now,
             "daily_streak": 0,
             "next_daily_time": next_daily_time.isoformat(),
+            "next_weekly_time": now,
+            "next_monthly_time": now,
             "vote_streak": 0,
             "last_vote_time": now,
             "vote_reminders_enabled": True,

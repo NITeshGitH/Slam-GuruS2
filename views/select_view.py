@@ -1,11 +1,12 @@
 import discord
 from discord.ui import Button, View, Select
-from config import users_collection
+from db import db
 import logging
 import traceback
-import asyncio
+import asyncio, random
 from typing import Optional
 from functools import wraps
+from pymongo.results import UpdateResult
 
 logger = logging.getLogger(__name__)
 
@@ -50,23 +51,23 @@ class SelectCardView(View):
             
             try:
                 # Check if a card is already selected
-                current_selection = await users_collection.find_one({"user_id": str(interaction.user.id)}, {"selected_card": 1})
-                
-                if current_selection and current_selection.get("selected_card"):
+                current_selection = await db.users.find_one({"user_id": str(interaction.user.id)}, {"selected_card": 1})
+
+                if isinstance(current_selection, dict) and current_selection.get("selected_card"):
                     # Remove the previously selected card
-                    await users_collection.update_one(
+                    await db.users.update_one(
                         {"user_id": str(interaction.user.id)},
                         {"$set": {"selected_card": None}}  # Clear the previous selection
                     )
                     logger.debug(f"Cleared previous card selection for user {self.user_id}")
 
                 # Update the user's selected card in the database
-                result = await users_collection.update_one(
+                result = await db.users.update_one(
                     {"user_id": str(interaction.user.id)},
                     {"$set": {"selected_card": self.card_data}}
                 )
                 
-                if result.matched_count == 0:
+                if isinstance(result, UpdateResult) and result.matched_count == 0:
                     logger.warning(f"No user found for ID {self.user_id} when selecting card")
                     await interaction.followup.send("Error: Your account was not found. Please use the reset command.")
                     return
@@ -172,17 +173,17 @@ class MultipleCardSelect(Select):
     @with_database_retry()
     async def _update_selected_card(self, user_id, selected_card):
         # Check if a card is already selected
-        current_selection = await users_collection.find_one({"user_id": user_id}, {"selected_card": 1})
-        
-        if current_selection and current_selection.get("selected_card"):
+        current_selection = await db.users.find_one({"user_id": user_id}, {"selected_card": 1})
+
+        if isinstance(current_selection, dict) and current_selection.get("selected_card"):
             # Remove the previously selected card
-            await users_collection.update_one(
+            await db.users.update_one(
                 {"user_id": user_id},
                 {"$set": {"selected_card": None}}  # Clear the previous selection
             )
 
         # Update the user's selected card in the database
-        return await users_collection.update_one(
+        return await db.users.update_one(
             {"user_id": user_id},
             {"$set": {"selected_card": selected_card}}
         )
@@ -204,7 +205,7 @@ class MultipleCardSelect(Select):
                 # Update the database with retry mechanism
                 result = await self._update_selected_card(str(interaction.user.id), selected_card)
                 
-                if result.matched_count == 0:
+                if isinstance(result, UpdateResult) and result.matched_count == 0:
                     logger.warning(f"No user found for ID {self.user_id} when selecting card")
                     await interaction.followup.send("Error: Your account was not found. Please use the reset command.")
                     return

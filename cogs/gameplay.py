@@ -1,14 +1,13 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-import asyncio
-import random
 from db import db
 from functools import wraps
 import logging
 import traceback
 from datetime import datetime
 import os
+import asyncio, random
 from typing import Optional, Union
 
 logger = logging.getLogger(__name__)

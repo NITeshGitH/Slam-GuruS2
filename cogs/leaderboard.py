@@ -50,7 +50,7 @@ class LeaderboardDatabaseService:
     @with_database_retry()
     async def get_top_users(limit=10): # type: ignore
         """Get top users by balance directly from database"""
-        cursor = cast(AsyncIOMotorCursor, await db.users.find(
+        cursor = cast(AsyncIOMotorCursor, db.users.find(
             {},
             {"user_id": 1, "balance": 1}
         )).sort("balance", -1).limit(limit)
@@ -84,7 +84,7 @@ class LeaderboardDatabaseService:
     @with_database_retry()
     async def get_top_users_by_streak(limit=10): # type: ignore
         """Get top users by battle_streak directly from database"""
-        cursor = cast(AsyncIOMotorCursor, await db.users.find(
+        cursor = cast(AsyncIOMotorCursor, db.users.find(
             {},
             {"user_id": 1, "battle_streak": 1}
         )).sort("battle_streak", -1).limit(limit)
@@ -95,7 +95,7 @@ class LeaderboardDatabaseService:
     @with_database_retry()
     async def get_top_users_by_atlas_wins(limit=10): # type: ignore
         """Get top users by Atlas wins directly from the database."""
-        cursor = cast(AsyncIOMotorCursor, await db.users.find(
+        cursor = cast(AsyncIOMotorCursor, db.users.find(
             {"activity.atlas_wins": {"$exists": True, "$gt": 0}},
             {"user_id": 1, "activity.atlas_wins": 1}
         )).sort("activity.atlas_wins", -1).limit(limit)
@@ -113,14 +113,14 @@ class LeaderboardDatabaseService:
             {"$sort": {"team_value": -1}},
             {"$limit": limit}
         ]
-        cursor = cast(AsyncIOMotorLatentCommandCursor, await db.users.aggregate(pipeline))
+        cursor = cast(AsyncIOMotorLatentCommandCursor, db.users.aggregate(pipeline))
         return await cursor.to_list(length=limit)
 
     @staticmethod
     @with_database_retry()
     async def get_top_users_by_trophies(limit=10): # type: ignore
         """Get top users by trophies directly from the database."""
-        cursor = cast(AsyncIOMotorCursor, await db.users.find(
+        cursor = cast(AsyncIOMotorCursor, db.users.find(
             {"trophies": {"$exists": True, "$gt": 0}},
             {"user_id": 1, "trophies": 1}
         )).sort("trophies", -1).limit(limit)
@@ -141,7 +141,7 @@ class LeaderboardDatabaseService:
             {"$match": {"user_id": user_id}},
             {"$project": {"team_value": {"$ifNull": [{"$sum": "$selected_cards.sale_value"}, 0]}}}
         ]
-        cursor = cast(AsyncIOMotorLatentCommandCursor, await db.users.aggregate(pipeline))
+        cursor = cast(AsyncIOMotorLatentCommandCursor, db.users.aggregate(pipeline))
         result = await cursor.to_list(length=1)
         if not result:
             return None, 0
@@ -154,7 +154,7 @@ class LeaderboardDatabaseService:
             {"$match": {"team_value": {"$gt": user_team_value}}},
             {"$count": "count"}
         ]
-        count_cursor = cast(AsyncIOMotorLatentCommandCursor, await db.users.aggregate(higher_count_pipeline))
+        count_cursor = cast(AsyncIOMotorLatentCommandCursor, db.users.aggregate(higher_count_pipeline))
         count_result = await count_cursor.to_list(length=1)
         higher_count = count_result[0]['count'] if count_result else 0
 

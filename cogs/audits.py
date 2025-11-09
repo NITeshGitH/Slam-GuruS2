@@ -11,6 +11,8 @@ class Audits(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    results_group = app_commands.Group(name="results", description="Check the results of your recent activities.")
+
     @app_commands.command(name="news", description="Check the last 10 claim, sell, and pack opening activities for a user.")
     @app_commands.describe(user="Optional: The user whose claim activities you want to view (defaults to yourself)")
     async def news(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
@@ -81,9 +83,9 @@ class Audits(commands.Cog):
         embed.description = "\n".join(history_lines)
         await interaction.response.send_message(embed=embed, ephemeral=False)
 
-    @app_commands.command(name="results", description="Check the outcome of the last 5 battles for a user.")
+    @results_group.command(name="battle", description="Check the outcome of your last 5 PvP battles.")
     @app_commands.describe(user="Optional: The user whose battle results you want to view (defaults to yourself)")
-    async def results(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
+    async def battle_results(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         """Displays the results of the user's last 5 battles."""
         target_user = user or interaction.user
         user_id = str(target_user.id) # type: ignore
@@ -126,6 +128,51 @@ class Audits(commands.Cog):
         embed.description = "\n".join(history_lines)
         await interaction.response.send_message(embed=embed, ephemeral=False)
 
+    @results_group.command(name="ring", description="Check the outcome of your last 10 PvE ring matches.")
+    @app_commands.describe(user="Optional: The user whose ring match results you want to view (defaults to yourself)")
+    async def ring_results(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
+        """Displays the results of the user's last 10 ring matches."""
+        target_user = user or interaction.user
+        user_id = str(target_user.id)
+        user_data = await db.users.find_one({"user_id": user_id})
+
+        ring_history = user_data.get("ring_history", []) if isinstance(user_data, dict) else []
+
+        if not ring_history:
+            message = "You have no ring match history to show."
+            if user:
+                message = f"{target_user.display_name} has no ring match history to show."
+            await interaction.response.send_message(message, ephemeral=True)
+            return
+
+        embed = discord.Embed(
+            title=f"`🥊 {target_user.display_name}'s Ring Match Results`",
+            color=discord.Color.dark_orange()
+        )
+
+        history_lines = []
+        
+        for entry in reversed(ring_history[-10:]):
+            timestamp = entry.get("timestamp")
+            opponent = entry.get("opponent_name", "Unknown Opponent")
+            result = entry.get("result", "Unknown")
+            trophy_change = entry.get("trophy_change", 0)
+
+            result_icon = "✅" if result.lower() == "win" else "❌"
+            result_text = "Won" if result.lower() == "win" else "Lost"
+            trophy_text = f"(+{trophy_change} 🏆)" if trophy_change > 0 else f"({trophy_change} 🏆)"
+            
+            if timestamp:
+                if timestamp.tzinfo is not None:
+                    timestamp = timestamp.replace(tzinfo=None)
+                time_str = f"<t:{int(timestamp.timestamp())}:R>"
+            else:
+                time_str = "Unknown time"
+            
+            history_lines.append(f"{result_icon} **{result_text}** vs. {opponent} {trophy_text} {time_str}")
+        
+        embed.description = "\n".join(history_lines)
+        await interaction.response.send_message(embed=embed, ephemeral=False)
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(Audits(bot))
