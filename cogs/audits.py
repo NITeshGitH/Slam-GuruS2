@@ -158,9 +158,9 @@ class Audits(commands.Cog):
             result = entry.get("result", "Unknown")
             trophy_change = entry.get("trophy_change", 0)
 
-            result_icon = "✅" if result.lower() == "win" else "❌"
+            result_icon = "✓" if result.lower() == "win" else "✗"
             result_text = "Won" if result.lower() == "win" else "Lost"
-            trophy_text = f"(+{trophy_change} 🏆)" if trophy_change > 0 else f"({trophy_change} 🏆)"
+            trophy_text = f"(+{trophy_change} `🏆`)" if trophy_change > 0 else f"({trophy_change} `🏆`)"
             
             if timestamp:
                 if timestamp.tzinfo is not None:
@@ -169,7 +169,7 @@ class Audits(commands.Cog):
             else:
                 time_str = "Unknown time"
             
-            history_lines.append(f"{result_icon} **{result_text}** vs. {opponent} {trophy_text} {time_str}")
+            history_lines.append(f"{result_icon} {result_text} vs. {opponent} {trophy_text} {time_str}")
         
         embed.description = "\n".join(history_lines)
         await interaction.response.send_message(embed=embed, ephemeral=False)
