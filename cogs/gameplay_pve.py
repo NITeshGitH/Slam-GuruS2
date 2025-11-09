@@ -35,15 +35,20 @@ class RingBattleHandler:
         round_logs.append(self._get_status_text(0))
 
         while (self.fighter1.health > 0 and self.fighter2.health > 0 and
-               round_num <= 25 and not self._check_for_winner()):
+               not self._check_for_winner()):
 
             round_result = await self.simulate_round(round_num)
             round_logs.extend(round_result)
             round_num += 1
 
         # Add final result
-        winner = self._get_winner()
-        if winner:
+        winner = self._get_winner() # Check for KO winner first
+        if not winner: # If no KO, decide by health
+            if self.fighter1.health > self.fighter2.health:
+                winner = self.fighter1
+            else:
+                winner = self.fighter2
+        if winner: # Now announce the winner
             round_logs.append(f"🏆 **WINNER: {winner.name}**")
         else:
             round_logs.append("⏰ **MATCH ENDED - TIME LIMIT**")
@@ -143,7 +148,7 @@ class RingBattleHandler:
             attacker.stamina = max(0, attacker.stamina - base_cost)
             
             # --- DAMAGE CALCULATION ---
-            base_damage = random.randint(30, 80)
+            base_damage = random.randint(50, 110)
             
             # Scale damage by stamina (0.5x at 0 stamina → 1.0x at 100 stamina)
             stamina_mod = 0.5 + (attacker.stamina / 200.0)
