@@ -199,7 +199,9 @@ class ClaimView(View):
                 )
                 logger.info(f"User {user_id} claimed card {self.card['player_name']} (ID: {next_id})")
                 # Log the claim action
-                await log_claim_action(user_id, f"Claimed card: {self.card['player_name']}")
+                log_coro = log_claim_action(user_id, f"Claimed card: {self.card['player_name']}")
+                if asyncio.iscoroutine(log_coro):
+                    await log_coro
             else:
                 await interaction.followup.send(
                     "Failed to claim the card. Please try again.",
@@ -239,7 +241,9 @@ class ClaimView(View):
                 )
                 logger.info(f"User {user_id} sold card {self.card['player_name']} for {selling_price:,} coins")
                 # Log the sell action
-                await log_claim_action(user_id, f"Sold card drop '{self.card['player_name']}' for {selling_price:,} coins")
+                log_coro = log_claim_action(user_id, f"Sold card drop '{self.card['player_name']}' for {selling_price:,} coins")
+                if asyncio.iscoroutine(log_coro):
+                    await log_coro
             else:
                 await interaction.followup.send(
                     "Failed to sell the card. Please try again.",
@@ -279,14 +283,15 @@ class ClaimView(View):
                 success = await ClaimDatabaseService.add_card_to_user(user_id, new_card_data)
 
                 if success:
+                    # Check if the message exists before trying to edit it
                     if self.message:
-                        await self.message.edit(
-                            content=f"{self.original_interaction.user.mention} has claimed **{self.card['player_name']}**",
-                            view=None
-                        )
+                        await self.message.edit(content=f"{self.original_interaction.user.mention} has claimed **{self.card['player_name']}**", view=None)
+                    else:
+                        logger.warning(f"Could not edit message for auto-claim for user {user_id} as message object was None.")
                     logger.info(f"User {user_id} auto-claimed card {self.card['player_name']} (ID: {next_id}) due to timeout")
-                    # Log the auto-claim action
-                    await log_claim_action(user_id, f"Auto-claimed card: {self.card['player_name']}")
+                    log_coro = log_claim_action(user_id, f"Auto-claimed card: {self.card['player_name']}")
+                    if asyncio.iscoroutine(log_coro):
+                        await log_coro
                 else:
                     logger.warning(f"Failed to auto-claim card for user {user_id} during timeout")
                     
@@ -434,8 +439,9 @@ class FullInventoryClaimView(View):
                     view=None
                 )
                 logger.info(f"User {user_id} replaced {replaced_player_name} (ID: {card_id_to_replace}) with {self.card['player_name']}")
-                # Log the replace action
-                await log_claim_action(user_id, f"Replaced '{replaced_player_name}' with '{self.card['player_name']}'")
+                log_coro = log_claim_action(user_id, f"Replaced '{replaced_player_name}' with '{self.card['player_name']}'")
+                if asyncio.iscoroutine(log_coro):
+                    await log_coro
             else:
                 await interaction.followup.send(
                     "Failed to add the new card. Please try again.",
@@ -463,14 +469,15 @@ class FullInventoryClaimView(View):
                 success = await ClaimDatabaseService.update_user_balance(user_id, selling_price)
                 
                 if success:
+                    # Check if the message exists before trying to edit it
                     if self.message:
-                        await self.message.edit(
-                            content=f"{self.original_interaction.user.mention} has decided to sell **{self.card['player_name']}**",
-                            view=None
-                        )
+                        await self.message.edit(content=f"{self.original_interaction.user.mention} has decided to sell **{self.card['player_name']}**", view=None)
+                    else:
+                        logger.warning(f"Could not edit message for auto-release for user {user_id} as message object was None.")
                     logger.info(f"User {user_id}'s card {self.card['player_name']} was auto-released for {selling_price:,} coins due to timeout")
-                    # Log the auto-release action
-                    await log_claim_action(user_id, f"Auto-sold card drop '{self.card['player_name']}' for {selling_price:,} coins")
+                    log_coro = log_claim_action(user_id, f"Auto-sold card drop '{self.card['player_name']}' for {selling_price:,} coins")
+                    if asyncio.iscoroutine(log_coro):
+                        await log_coro
                 else:
                     logger.warning(f"Failed to auto-release card for user {user_id} during timeout")
                     

@@ -80,7 +80,7 @@ class Spin(commands.Cog):
     @app_commands.command(name="spin", description="Spin the wheel to win XP Stars and bonus coins.")
     async def spin(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
         spinning_msg: Optional[discord.Message] = None
         
         try:
@@ -114,8 +114,8 @@ class Spin(commands.Cog):
             next_spin_time = user_data.get("next_spin_time") if isinstance(user_data, dict) else None
             if next_spin_time:
                 # Convert to naive datetime if timezone-aware
-                if next_spin_time.tzinfo is not None:
-                    next_spin_time = next_spin_time.replace(tzinfo=None)
+                if next_spin_time.tzinfo is None:
+                    next_spin_time = next_spin_time.replace(tzinfo=timezone.utc)
                 
                 if now < next_spin_time:
                     remaining = next_spin_time - now

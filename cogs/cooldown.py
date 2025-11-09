@@ -143,8 +143,8 @@ class Cooldown(commands.Cog):
                 if next_spin_time:
                     if isinstance(next_spin_time, str):
                         next_spin_time = datetime.fromisoformat(next_spin_time)
-                    if next_spin_time.tzinfo is not None:
-                        next_spin_time = next_spin_time.astimezone(timezone.utc)
+                    if next_spin_time.tzinfo is None:
+                        next_spin_time = next_spin_time.replace(tzinfo=timezone.utc)
                     if current_time < next_spin_time:
                         ready_time = int(next_spin_time.timestamp())
                         cooldown_list.append(f"**Spin**: 🕒 <t:{ready_time}:R>")
@@ -243,8 +243,8 @@ class Cooldown(commands.Cog):
             try:
                 last_vote_time = user_data.get("last_vote_time") if isinstance(user_data, dict) else None
                 if last_vote_time:
-                    if last_vote_time.tzinfo is not None:
-                        last_vote_time = last_vote_time.astimezone(timezone.utc)
+                    if last_vote_time.tzinfo is None:
+                        last_vote_time = last_vote_time.replace(tzinfo=timezone.utc)
                     
                     next_vote_time = last_vote_time + timedelta(hours=VOTE_COOLDOWN_HOURS)
 

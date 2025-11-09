@@ -216,11 +216,10 @@ class StreakBonusView(View):
             
             if success:
                 self.claimed = True
-                await interaction.response.edit_message(
-                    content=f"{interaction.user.mention} has claimed **{self.card['player_name']}**!", # This is the final message, so no edit_original_response
-                    view=None
-                )
-                logger.info(f"User {user_id} claimed streak bonus card {self.card['player_name']}")
+                # Edit the original message to remove the view and show the final state.
+                if interaction.message:
+                    await interaction.message.edit(content=f"{interaction.user.mention} has claimed **{self.card['player_name']}**!", view=None)
+                    logger.info(f"User {user_id} claimed streak bonus card {self.card['player_name']}")
                 # Log the claim action
                 await log_claim_action(user_id, f"Claimed card: {self.card['player_name']}")
             else:
@@ -301,11 +300,10 @@ class StreakBonusView(View):
             
             if success:
                 self.sold = True
-                await interaction.response.edit_message(
-                    content=f"{interaction.user.mention} has decided to sell **{self.card['player_name']}**", # This is the final message
-                    view=None
-                )
-                logger.info(f"User {user_id} sold streak bonus card {self.card['player_name']}")
+                if interaction.message:
+                    # Edit the original message to show the final state
+                    await interaction.message.edit(content=f"{interaction.user.mention} has decided to sell **{self.card['player_name']}** for {selling_price:,} <:wcoin:1345744175068352543>.", view=None)
+                    logger.info(f"User {user_id} sold streak bonus card {self.card['player_name']}")
                 await log_claim_action(user_id, f"Sold card drop '{self.card['player_name']}'")
             else:
                 await interaction.followup.send(
@@ -358,55 +356,45 @@ class StreakBonusView(View):
             
             replaced_player_name = replaced_card["player_name"]
             
-            # Remove the old card
+            # Create new card data with the same ID as the replaced card
+            new_card_data = create_card_dict(self.card, card_id_to_replace, 100)
+
+            # Replace the card in the list
+            existing_cards = [new_card_data if card["_id"] == card_id_to_replace else card for card in user_cards]
+
+            # Sort cards by OVR and name
+            sorted_cards = sorted(
+                existing_cards,
+                key=lambda x: (-x.get('ovr', 0), x.get('player_name', '').lower())
+            )
+
+            # Reassign _id values sequentially
+            for i, card in enumerate(sorted_cards):
+                card['_id'] = i
+
+            # Update user's cards with sorted list
             result = await db.users.update_one(
                 {"user_id": user_id},
-                {"$pull": {"cards": {"_id": card_id_to_replace}}}
+                {"$set": {"cards": sorted_cards}}
             )
-            
-            if not (isinstance(result, UpdateResult) and result.modified_count > 0):
-                await interaction.response.send_message(
-                    "Failed to remove the selected card. Please try again.",
-                    ephemeral=True
-                )
-                return
-            
-            # Create new card data
-            new_card_data = {
-                "player_name": self.card["player_name"],
-                "ovr": self.card["ovr"],
-                "pow": self.card["pow"],
-                "tgh": self.card["tgh"],
-                "spd": self.card["spd"],
-                "cha": self.card["cha"],
-                "value": self.card["value"],
-                "sale_value": self.card["sale_value"],
-                "total_attribute": self.card["total_attribute"],
-                "card_image_url": self.card["card_image_url"],
-                "card_type": self.card.get("card_type", ""),
-                "level": 100,
-                "style": self.card["style"],
-                "moves": DEFAULT_CARD_MOVES
-            }
-            
-            # Add the new card. The add_card_to_user function handles sorting and re-indexing.
-            # Note: We are not incrementing total_cards because it's a replacement.
-            if await DailyDatabaseService.add_card_to_user(user_id, new_card_data):
+
+            if isinstance(result, UpdateResult) and result.modified_count > 0:
                 self.claimed = True
-                await interaction.response.edit_message(
-                    content=f"{interaction.user.mention} has replaced **{replaced_player_name}** with **{self.card['player_name']}**", # This is the final message
-                    view=None
-                )
-                logger.info(f"User {user_id} replaced {replaced_player_name} (ID: {card_id_to_replace}) with {self.card['player_name']}")
+                if interaction.message:
+                    # Edit the original message to show the final state
+                    await interaction.message.edit(content=f"{interaction.user.mention} has replaced **{replaced_player_name}** with **{self.card['player_name']}**.", view=None)
+                    logger.info(f"User {user_id} replaced {replaced_player_name} (ID: {card_id_to_replace}) with {self.card['player_name']}")
                 # Log the replace action
                 await log_claim_action(user_id, f"Replaced '{replaced_player_name}' with '{self.card['player_name']}'")
+
+                # Synchronize selected_cards with the updated card IDs
+                await synchronize_selected_cards(user_id, sorted_cards)
             else:
                 await interaction.followup.send(
                     "Failed to add the new card. Please try again.",
                     ephemeral=True
                 )
                 logger.warning(f"Failed to add replacement card for user {user_id}")
-                
         except Exception as e:
             logger.error(f"Error in replace_callback: {e}")
             logger.error(traceback.format_exc())
