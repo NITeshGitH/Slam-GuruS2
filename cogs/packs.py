@@ -49,12 +49,12 @@ def create_card_dict(base_card, card_id, level):
 
 def get_drop_rate(ovr):
     """Determines card drop rate. Should be moved to a central utility later."""
-    if 50 <= ovr <= 60: return 0.1
-    elif 61 <= ovr <= 69: return 0.1
+    if 50 <= ovr <= 60: return 0.01
+    elif 61 <= ovr <= 69: return 0.09
     elif 70 <= ovr <= 75: return 0.3
     elif 76 <= ovr <= 79: return 0.4
-    elif 80 <= ovr <= 82: return 0.09
-    elif 83 <= ovr <= 85: return 0.01
+    elif 80 <= ovr <= 82: return 0.1
+    elif 83 <= ovr <= 85: return 0.1
     else: return 0
 
 # --- Database Service ---
@@ -106,87 +106,88 @@ class PackDatabaseService:
 # --- UI View ---
 class PackOpeningView(discord.ui.View):
     """
-    A dynamic view for opening card packs.
-    It reveals one card at a time, showing the card's image and stats.
+    A view for opening card packs.
+    Reveals all cards at once when the button is clicked.
     """
     def __init__(self, user_id: str, cards: List[Dict[str, Any]]):
         super().__init__(timeout=180.0)
         self.user_id = user_id
         self.cards = cards
-        self.current_card_index = -1  # -1 indicates the pack is not yet opened
+        self.opened = False
         self.message: Optional[discord.Message] = None
 
-        # The button will be updated as the user progresses through the pack
-        self.reveal_button = discord.ui.Button(label="Open Pack", style=discord.ButtonStyle.green, emoji="🎁")
-        self.reveal_button.callback = self.reveal_callback
-        self.add_item(self.reveal_button)
+        # Simple button with one word and emoji
+        self.open_button = discord.ui.Button(label="Open", style=discord.ButtonStyle.green, emoji="🎁")
+        self.open_button.callback = self.open_callback
+        self.add_item(self.open_button)
 
-    async def reveal_callback(self, interaction: discord.Interaction):
-        """Handles the logic for revealing cards one by one."""
+    async def open_callback(self, interaction: discord.Interaction):
+        """Handles opening the pack and revealing all cards at once."""
         if str(interaction.user.id) != self.user_id:
             await interaction.response.send_message("This isn't your pack to open!", ephemeral=True)
             return
 
-        await interaction.response.defer()
-
-        self.current_card_index += 1
-
-        # Check if we've revealed all cards
-        if self.current_card_index >= len(self.cards):
-            # All cards have been revealed, show a final summary
-            embed = discord.Embed(
-                title="`Pack Opening Complete!`",
-                description="All new cards have been added to your collection.",
-                color=discord.Color.green()
-            )
-            card_list = "\n".join([f"• **{card['player_name']}** (OVR: {card['ovr']})" for card in self.cards])
-            embed.add_field(name="You Received:", value=card_list, inline=False)
-            
-            self.reveal_button.disabled = True
-            self.reveal_button.label = "All Cards Revealed!"
-            await interaction.edit_original_response(embed=embed, view=self)
-            self.stop()
+        if self.opened:
+            await interaction.response.send_message("This pack has already been opened!", ephemeral=True)
             return
 
-        # Get the current card to reveal
-        card = self.cards[self.current_card_index]
-        
-        # Create a detailed embed for the revealed card
-        embed = discord.Embed(
-            title=f"`You got: {card['player_name']}!`",
-            description=f"**Level:** {card.get('level', 'N/A')} | **OVR:** {card.get('ovr', 'N/A')}",
-            color=discord.Color.blue()
-        )
-        
-        # Add card image if available
-        if card.get("card_image_url"):
-            embed.set_image(url=card["card_image_url"])
-        
-        # Add stats and value
-        stats_value = (
-            f"**POW:** {card.get('pow', 0)} | **TGH:** {card.get('tgh', 0)} | "
-            f"**SPD:** {card.get('spd', 0)} | **CHA:** {card.get('cha', 0)}"
-        )
-        embed.add_field(name="Attributes", value=stats_value, inline=False)
-        embed.add_field(name="Style", value=f"`{card.get('style', 'N/A')}`", inline=True)
-        embed.add_field(name="Type", value=f"`{card.get('card_type', 'N/A')}`", inline=True)
-        embed.set_footer(text=f"Card {self.current_card_index + 1} of {len(self.cards)}")
+        await interaction.response.defer()
 
-        # Update the button for the next reveal or completion
-        if self.current_card_index == len(self.cards) - 1:
-            self.reveal_button.label = "Finish"
-            self.reveal_button.emoji = "✅"
-        else:
-            self.reveal_button.label = f"Reveal Next Card ({self.current_card_index + 2}/{len(self.cards)})"
-            self.reveal_button.emoji = "🃏"
+        # Mark as opened and disable button
+        self.opened = True
+        self.open_button.disabled = True
+        self.open_button.label = "Opened"
+        
+        # Update initial message to show pack was opened
+        summary_embed = discord.Embed(
+            title="`📦 Pack Opened!`",
+            description=f"All **{len(self.cards)}** cards have been revealed below and added to your collection!",
+            color=discord.Color.green()
+        )
+        await interaction.edit_original_response(embed=summary_embed, view=self)
 
-        await interaction.edit_original_response(embed=embed, view=self)
+        # Send each card as a separate embed to display all at once
+        for i, card in enumerate(self.cards, 1):
+            card_embed = discord.Embed(
+                title=f"`{card['player_name']}`",
+                description=f"**Level:** {card.get('level', 100)} <:levelup:1345742085944246322> | **OVR:** {card.get('ovr', 'N/A')}",
+                color=discord.Color.gold()
+            )
+            
+            # Add card image if available
+            if card.get("card_image_url"):
+                card_embed.set_image(url=card["card_image_url"])
+            
+            # Add card stats
+            stats_value = (
+                f"**POW:** {card.get('pow', 0)} | **TGH:** {card.get('tgh', 0)}\n"
+                f"**SPD:** {card.get('spd', 0)} | **CHA:** {card.get('cha', 0)}"
+            )
+            card_embed.add_field(name="Attributes", value=stats_value, inline=False)
+            
+            # Add style and type
+            card_embed.add_field(name="Style", value=f"`{card.get('style', 'N/A')}`", inline=True)
+            card_embed.add_field(name="Type", value=f"`{card.get('card_type', 'N/A')}`", inline=True)
+            
+            # Add value information
+            value_info = (
+                f"Value: {card.get('value', 0):,} <:wcoin:1345744175068352543>\n"
+                f"Sale: {card.get('sale_value', 0):,} <:wcoin:1345744175068352543>"
+            )
+            card_embed.add_field(name="Card Value", value=value_info, inline=False)
+            
+            card_embed.set_footer(text=f"Card {i} of {len(self.cards)}")
+            
+            # Send the card embed
+            await interaction.followup.send(embed=card_embed)
+
+        self.stop()
 
     async def on_timeout(self):
         """Disables the view and buttons if the user doesn't interact in time."""
-        if self.message:
-            self.reveal_button.disabled = True
-            self.reveal_button.label = "Pack opening timed out"
+        if self.message and not self.opened:
+            self.open_button.disabled = True
+            self.open_button.label = "Expired"
             await self.message.edit(view=self)
 
 # --- Cog ---
@@ -270,9 +271,10 @@ class Packs(commands.Cog):
         view = PackOpeningView(user_id, pack_contents)
         embed = discord.Embed(
             title="`📦 Standard Pack`",
-            description=f"You spent **{PACK_COST_XP}** <:xpstar:1345629215088836669>.\nClick the button below to open your pack and see what's inside!",
+            description=f"You purchased a pack for **{PACK_COST_XP}** <:xpstar:1345629215088836669>.\n\nClick the button below to reveal your **{CARDS_IN_PACK}** cards!",
             color=discord.Color.purple()
         )
+        embed.set_footer(text="All cards will be revealed at once and added to your collection")
         message = await interaction.followup.send(embed=embed, view=view)
         view.message = message
 
