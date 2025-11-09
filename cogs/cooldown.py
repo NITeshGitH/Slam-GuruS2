@@ -2,7 +2,8 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 from datetime import datetime, timedelta, timezone, date
-from config import claim_cooldowns, slots_cooldowns, users_collection, check_rate_limit
+from db import db
+from config import check_rate_limit
 import logging
 import traceback
 import asyncio
@@ -44,9 +45,9 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class CooldownDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
 
 class Cooldown(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -90,7 +91,7 @@ class Cooldown(commands.Cog):
                 logger.info(f"User {user_id} attempted to check cooldowns without an account")
                 return
 
-            current_time = datetime.now()
+            current_time = datetime.now(timezone.utc)
             
             embed = discord.Embed(
                 title="`⏳ Cooldowns`",
@@ -98,15 +99,15 @@ class Cooldown(commands.Cog):
             )
             
             cooldown_list = []
-
+            
             # Check claim cooldown
             try:
-                if user_id in claim_cooldowns:
-                    claim_time = claim_cooldowns[user_id]
-                    
-                    time_diff = current_time - claim_time
-                    if time_diff < timedelta(hours=CLAIM_COOLDOWN_HOURS):
-                        ready_time = int((claim_time + timedelta(hours=CLAIM_COOLDOWN_HOURS)).timestamp())
+                next_claim_time = user_data.get("next_claim_time") if isinstance(user_data, dict) else None
+                if next_claim_time:
+                    if next_claim_time.tzinfo is None:
+                        next_claim_time = next_claim_time.replace(tzinfo=timezone.utc)
+                    if current_time < next_claim_time:
+                        ready_time = int(next_claim_time.timestamp())
                         cooldown_list.append(f"**Claim**: 🕒 <t:{ready_time}:R>")
                     else:
                         cooldown_list.append("**Claim**: `✅ Ready`")
@@ -119,12 +120,13 @@ class Cooldown(commands.Cog):
             
             # Check slots cooldown
             try:
-                if user_id in slots_cooldowns:
-                    slots_time = slots_cooldowns[user_id]
-                    
-                    time_diff = current_time - slots_time
-                    if time_diff < timedelta(minutes=SLOTS_COOLDOWN_MINUTES):
-                        ready_time = int((slots_time + timedelta(minutes=SLOTS_COOLDOWN_MINUTES)).timestamp())
+                next_slots_time = user_data.get("next_slots_time") if isinstance(user_data, dict) else None
+                if next_slots_time:
+                    if next_slots_time.tzinfo is None:
+                        next_slots_time = next_slots_time.replace(tzinfo=timezone.utc)
+
+                    if current_time < next_slots_time:
+                        ready_time = int(next_slots_time.timestamp())
                         cooldown_list.append(f"**Slots**: 🕒 <t:{ready_time}:R>")
                     else:
                         cooldown_list.append("**Slots**: `✅ Ready`")
@@ -137,14 +139,12 @@ class Cooldown(commands.Cog):
             
             # Check spin cooldown
             try:
-                next_spin_time = user_data.get("next_spin_time")
+                next_spin_time = user_data.get("next_spin_time") if isinstance(user_data, dict) else None
                 if next_spin_time:
                     if isinstance(next_spin_time, str):
                         next_spin_time = datetime.fromisoformat(next_spin_time)
-                    # Convert to naive datetime if timezone-aware
                     if next_spin_time.tzinfo is not None:
-                        next_spin_time = next_spin_time.replace(tzinfo=None)
-                    
+                        next_spin_time = next_spin_time.astimezone(timezone.utc)
                     if current_time < next_spin_time:
                         ready_time = int(next_spin_time.timestamp())
                         cooldown_list.append(f"**Spin**: 🕒 <t:{ready_time}:R>")
@@ -159,14 +159,12 @@ class Cooldown(commands.Cog):
                 
             # Check daily cooldown
             try:
-                next_daily_time = user_data.get("next_daily_time")
+                next_daily_time = user_data.get("next_daily_time") if isinstance(user_data, dict) else None
                 if next_daily_time:
                     if isinstance(next_daily_time, str):
                         next_daily_time = datetime.fromisoformat(next_daily_time)
-                    # Convert to naive datetime if timezone-aware
                     if next_daily_time.tzinfo is not None:
-                        next_daily_time = next_daily_time.replace(tzinfo=None)
-                    
+                        next_daily_time = next_daily_time.astimezone(timezone.utc)
                     if current_time < next_daily_time:
                         ready_time = int(next_daily_time.timestamp())
                         cooldown_list.append(f"**Daily**: 🕒 <t:{ready_time}:R>")
@@ -184,23 +182,22 @@ class Cooldown(commands.Cog):
                 daily_limit = 6
                 matches_today = 0
                 # Check daily limit
-                today = datetime.now(timezone.utc).date()
-                last_match_date_str = user_data.get("last_ring_match_date")
-                last_match_date = datetime.fromisoformat(last_match_date_str).date() if last_match_date_str else None
-
-                if last_match_date == today:
-                    matches_today = user_data.get("ring_matches_today", 0)
+                if isinstance(user_data, dict):
+                    today = datetime.now(timezone.utc).date()
+                    last_match_date_str = user_data.get("last_ring_match_date")
+                    last_match_date = datetime.fromisoformat(last_match_date_str).date() if last_match_date_str else None
+                    if last_match_date == today:
+                        matches_today = user_data.get("ring_matches_today", 0)
                 
                 matches_left = daily_limit - matches_today
                 daily_status = f"(`{matches_left}/{daily_limit}` left)"
-
                 # Check time cooldown
-                next_ring_time = user_data.get("next_ring_time")
-                if next_ring_time and datetime.now() < next_ring_time:
+                next_ring_time = user_data.get("next_ring_time") if isinstance(user_data, dict) else None
+                if next_ring_time and current_time < next_ring_time:
                     if isinstance(next_ring_time, str):
                         next_ring_time = datetime.fromisoformat(next_ring_time)
-                    if next_ring_time.tzinfo is not None:
-                        next_ring_time = next_ring_time.replace(tzinfo=None)
+                    if next_ring_time.tzinfo is None:
+                        next_ring_time = next_ring_time.replace(tzinfo=timezone.utc)
                     ready_time = int(next_ring_time.timestamp())
                     cooldown_list.append(f"**Ring**: 🕒 <t:{ready_time}:R> {daily_status}")
                 else:
@@ -210,14 +207,13 @@ class Cooldown(commands.Cog):
             
             # Check vote cooldown
             try:
-                last_vote_time = user_data.get("last_vote_time")
+                last_vote_time = user_data.get("last_vote_time") if isinstance(user_data, dict) else None
                 if last_vote_time:
-                    # Convert to naive datetime if timezone-aware
                     if last_vote_time.tzinfo is not None:
-                        last_vote_time = last_vote_time.replace(tzinfo=None)
+                        last_vote_time = last_vote_time.astimezone(timezone.utc)
                     
                     next_vote_time = last_vote_time + timedelta(hours=VOTE_COOLDOWN_HOURS)
-                    
+
                     if current_time < next_vote_time:
                         ready_time = int(next_vote_time.timestamp())
                         cooldown_list.append(f"**Vote**: 🕒 <t:{ready_time}:R>")

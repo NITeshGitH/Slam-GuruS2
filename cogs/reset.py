@@ -1,12 +1,14 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-from config import users_collection, check_rate_limit
+from db import db
+from config import check_rate_limit
 import logging
 import traceback
 import asyncio
 from functools import wraps
 from datetime import datetime, timezone, timedelta
+from pymongo.results import InsertOneResult
 
 # Set up logging with proper format
 logger = logging.getLogger(__name__)
@@ -39,13 +41,13 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class ResetDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def check_user_exists(user_id):
+    async def check_user_exists(user_id): # type: ignore
         """Check if user already exists in the database"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
     
     @staticmethod
     @with_database_retry()
-    async def create_new_user(user_id):
+    async def create_new_user(user_id): # type: ignore
         """Create a new user in the database with default values"""
         now = datetime.now(timezone.utc)
         next_daily_time = now
@@ -61,6 +63,8 @@ class ResetDatabaseService:
             "selected_cards": [],
             "cards": [],
             "next_spin_time": now,
+            "next_claim_time": now,
+            "next_slots_time": now,
             "daily_streak": 0,
             "next_daily_time": next_daily_time.isoformat(),
             "vote_streak": 0,
@@ -69,8 +73,10 @@ class ResetDatabaseService:
             "created_at": now
         }
         
-        result = await users_collection.insert_one(new_user_data)
-        return result.inserted_id is not None
+        result = await db.users.insert_one(new_user_data)
+        if isinstance(result, InsertOneResult):
+            return result.inserted_id is not None
+        return False
 
 class Reset(commands.Cog):
     def __init__(self, bot: commands.Bot):

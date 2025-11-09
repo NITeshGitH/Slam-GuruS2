@@ -1,7 +1,7 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-from config import users_collection
+from db import db
 from typing import Optional
 import logging
 
@@ -16,10 +16,10 @@ class Audits(commands.Cog):
     async def news(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         """Displays the user's last 10 claim-related activities."""
         target_user = user or interaction.user
-        user_id = str(target_user.id)
-        user_data = await users_collection.find_one({"user_id": user_id})
+        user_id = str(target_user.id) # type: ignore
+        user_data = await db.users.find_one({"user_id": user_id})
 
-        claim_history = user_data.get("claim_history", []) if user_data else []
+        claim_history = user_data.get("claim_history", []) if isinstance(user_data, dict) else []
 
         if not claim_history:
             message = "You have no claim history to show."
@@ -86,10 +86,10 @@ class Audits(commands.Cog):
     async def results(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         """Displays the results of the user's last 5 battles."""
         target_user = user or interaction.user
-        user_id = str(target_user.id)
-        user_data = await users_collection.find_one({"user_id": user_id})
+        user_id = str(target_user.id) # type: ignore
+        user_data = await db.users.find_one({"user_id": user_id})
 
-        battle_history = user_data.get("battle_history", []) if user_data else []
+        battle_history = user_data.get("battle_history", []) if isinstance(user_data, dict) else []
 
         if not battle_history:
             message = "You have no battle history to show."

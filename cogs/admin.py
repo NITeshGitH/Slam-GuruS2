@@ -3,12 +3,15 @@ from discord.ext import commands
 from discord.ext.commands import Cog
 from discord import app_commands
 import logging
-from config import maintenance_collection, users_collection, bans_collection, banned_users
+from db import db
+from config import banned_users
 import traceback
 import asyncio
 from functools import wraps
-from typing import TYPE_CHECKING, cast, Optional
+from typing import TYPE_CHECKING, cast, Optional, Any
+from motor.motor_asyncio import AsyncIOMotorCursor
 from datetime import datetime, timedelta, timezone
+from pymongo.results import UpdateResult
 if TYPE_CHECKING:
     from main import WweBot
     from cogs.atlas import Atlas
@@ -54,19 +57,20 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class AdminDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
-        return await users_collection.find_one({"user_id": user_id})
+    async def get_user_data(user_id): # type: ignore
+        return await db.users.find_one({"user_id": user_id})
     
     @staticmethod
     @with_database_retry()
-    async def get_ban_data(user_id):
-        return await bans_collection.find_one({"user_id": user_id})
+    async def get_ban_data(user_id): # type: ignore
+        return await db.bans.find_one({"user_id": user_id})
 
     @staticmethod
     @with_database_retry()
-    async def get_all_bans():
+    async def get_all_bans(): # type: ignore
         """Fetch all ban records from the database."""
-        cursor = bans_collection.find({})
+        # Cast the result to tell the type checker it's a cursor
+        cursor = cast(AsyncIOMotorCursor, await db.bans.find({}))
         return await cursor.to_list(length=None)
 
     @staticmethod
@@ -82,7 +86,7 @@ class AdminDatabaseService:
             return None
             
         if balance_change >= 0 and xp_star_change >= 0:
-            return await users_collection.update_one(
+            return await db.users.update_one(
                 {"user_id": user_id},
                 {"$inc": update_data}
             )
@@ -91,12 +95,12 @@ class AdminDatabaseService:
             if not user_data:
                 return None
 
-            current_balance = user_data.get("balance", 0)
-            current_xp = user_data.get("xp_star", 0)
+            current_balance = user_data.get("balance", 0) if isinstance(user_data, dict) else 0
+            current_xp = user_data.get("xp_star", 0) if isinstance(user_data, dict) else 0
             new_balance = current_balance + balance_change
             new_xp = max(0, current_xp + xp_star_change)
             
-            return await users_collection.update_one(
+            return await db.users.update_one(
                 {"user_id": user_id},
                 {"$set": {"balance": new_balance, "xp_star": new_xp}}
             )
@@ -122,7 +126,7 @@ class Admin(Cog):
     @admin_only()
     async def enable_maintenance(self, interaction: discord.Interaction):
         logger.info(f"Admin action 'enable_maintenance' executed by {interaction.user.name} ({interaction.user.id})")
-        await maintenance_collection.update_one(
+        await db.maintenance.update_one(
             {"_id": "maintenance_status"},
             {"$set": {"is_active": True}},
             upsert=True
@@ -135,7 +139,7 @@ class Admin(Cog):
     @admin_only()
     async def disable_maintenance(self, interaction: discord.Interaction):
         logger.info(f"Admin action 'disable_maintenance' executed by {interaction.user.name} ({interaction.user.id})")
-        await maintenance_collection.update_one(
+        await db.maintenance.update_one(
             {"_id": "maintenance_status"},
             {"$set": {"is_active": False}},
             upsert=True
@@ -220,7 +224,7 @@ class Admin(Cog):
             
             result = await AdminDatabaseService.update_user_values(str(user.id), balance, xp_star)
             
-            if result and result.modified_count > 0:
+            if isinstance(result, UpdateResult) and result.modified_count > 0:
                 await interaction.response.send_message(
                     f"🏆 **The Champ Is Here!**\n\n"
                     f"👤 **User:** {user.mention}\n"
@@ -267,7 +271,7 @@ class Admin(Cog):
             
             result = await AdminDatabaseService.update_user_values(str(user.id), -balance, -xp_star)
             
-            if result and result.modified_count > 0:
+            if isinstance(result, UpdateResult) and result.modified_count > 0:
                 await interaction.response.send_message(
                     f"💀 **Rest In Peace...**\n\n"
                     f"👤 **User:** {user.mention}\n"
@@ -332,7 +336,7 @@ class Admin(Cog):
             "expires_at": expires_at
         }
 
-        await bans_collection.insert_one(ban_record)
+        await db.bans.insert_one(ban_record)
         banned_users.add(user.id)
 
         logger.info(f"Admin {interaction.user.name} ({interaction.user.id}) banned user {user.name} ({user.id}). Reason: {reason}, Duration: {duration_text}")
@@ -359,7 +363,7 @@ class Admin(Cog):
             await interaction.response.send_message(f"⚠️ **{user.display_name}** is not currently banned.", ephemeral=False)
             return
 
-        await bans_collection.delete_one({"user_id": target_user_id})
+        await db.bans.delete_one({"user_id": target_user_id})
         if user.id in banned_users:
             banned_users.remove(user.id)
 

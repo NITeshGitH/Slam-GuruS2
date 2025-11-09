@@ -4,9 +4,11 @@ from discord import app_commands
 import logging
 import random
 import asyncio
+from typing import cast
+from motor.motor_asyncio import AsyncIOMotorLatentCommandCursor
 from datetime import datetime, timezone, timedelta, date
 
-from config import users_collection
+from db import db
 from utilss.checks import check_maintenance
 from .gameplay_pve import RingBattleHandler
 from .gameplay_utils import CardSelectView, Fighter
@@ -54,14 +56,15 @@ class Ring(commands.Cog):
             return None
         return max(cards, key=lambda c: c.get('ovr', 0))
 
-    async def find_opponent(self, user_id):
+    async def find_opponent(self, user_id): # type: ignore
         pipeline = [
             {"$match": {
                 "user_id": {"$ne": user_id}
             }},
             {"$sample": {"size": 1}}
         ]
-        opponents = await users_collection.aggregate(pipeline).to_list(1)
+        cursor = cast(AsyncIOMotorLatentCommandCursor, await db.users.aggregate(pipeline))
+        opponents = await cursor.to_list(1)
         return opponents[0] if opponents else None
 
     def create_progress_bar(self, current, maximum, length=10):
@@ -271,21 +274,23 @@ class Ring(commands.Cog):
 
         try:
             # This will be used to update the match count at the end
-            update_payload = {}
-            user_data = await users_collection.find_one({"user_id": user_id})
+            update_payload = {} # type: ignore
+            user_data = await db.users.find_one({"user_id": user_id})
 
             if not user_data:
                 await interaction.followup.send("You don't have an account yet. Use `/reset` to start your journey!", ephemeral=True)
                 return
-            
-            user_cards_list = user_data.get("cards", [])
+            user_cards_list = user_data.get("cards", []) if isinstance(user_data, dict) else []
 
             # --- Daily Match Limit Check ---
             today = datetime.now(timezone.utc).date()
-            last_match_date_str = user_data.get("last_ring_match_date")
-            last_match_date = datetime.fromisoformat(last_match_date_str).date() if last_match_date_str else None
-            
-            matches_today = user_data.get("ring_matches_today", 0)
+            last_match_date = None
+            matches_today = 0
+            if isinstance(user_data, dict):
+                last_match_date_str = user_data.get("last_ring_match_date")
+                last_match_date = datetime.fromisoformat(last_match_date_str).date() if last_match_date_str else None
+                if last_match_date == today:
+                    matches_today = user_data.get("ring_matches_today", 0)
 
             if last_match_date != today:
                 matches_today = 1
@@ -338,12 +343,12 @@ class Ring(commands.Cog):
             moves_count = sum(1 for move in user_card.get('moves', []) if move)
             if moves_count < 3:
                 penalty = 15
-                current_trophies = user_data.get("trophies", 0)
+                current_trophies = user_data.get("trophies", 0) if isinstance(user_data, dict) else 0
                 new_trophies = max(0, current_trophies - penalty)
                 
                 # Merge trophy update with the daily count update
-                update_payload.setdefault("$set", {})["trophies"] = new_trophies
-                await users_collection.update_one({"user_id": user_id}, update_payload)
+                update_payload.setdefault("$set", {})["trophies"] = new_trophies # type: ignore
+                await db.users.update_one({"user_id": user_id}, update_payload)
 
                 penalty_embed = discord.Embed(
                     title="`Match Terminated: Invalid Card`",
@@ -388,12 +393,12 @@ class Ring(commands.Cog):
             if not opponent_data or not opponent_card:
                 # 3. Auto-win if no opponent is found
                 reward = 15
-                current_trophies = user_data.get("trophies", 0)
+                current_trophies = user_data.get("trophies", 0) if isinstance(user_data, dict) else 0
                 new_trophies = current_trophies + reward
 
                 # Merge trophy update with the daily count update
-                update_payload.setdefault("$set", {})["trophies"] = new_trophies
-                await users_collection.update_one({"user_id": user_id}, update_payload)
+                update_payload.setdefault("$set", {})["trophies"] = new_trophies # type: ignore
+                await db.users.update_one({"user_id": user_id}, update_payload)
                 league_info = get_league_info(new_trophies)
 
                 auto_win_embed = discord.Embed(
@@ -443,7 +448,7 @@ class Ring(commands.Cog):
             is_win = handler.fighter1.health > 0 and handler.fighter2.health <= 0
             trophy_change = self.calculate_trophy_change(is_win, user_card['ovr'], opponent_card['ovr'])
 
-            current_trophies = user_data.get("trophies", 400) # Default to 400 for new players
+            current_trophies = user_data.get("trophies", 400) if isinstance(user_data, dict) else 400 # Default to 400 for new players
             old_league_info = get_league_info(current_trophies)
 
             new_trophies = max(0, current_trophies + trophy_change)
@@ -465,7 +470,7 @@ class Ring(commands.Cog):
             promotion_message = ""
             if new_league_info['name'] != old_league_info['name'] and new_trophies > current_trophies:
                 # Check if this is the first time reaching this league
-                if new_league_info['name'] not in user_data.get("leagues_unlocked", []):
+                if isinstance(user_data, dict) and new_league_info['name'] not in user_data.get("leagues_unlocked", []):
                     milestone_reward = 10000  # Example: 10,000 coins
                     promotion_message = f"Congratulations on your promotion to **{new_league_info['name']}**!"
             # --- Database Update ---
@@ -492,7 +497,7 @@ class Ring(commands.Cog):
                 update_payload.setdefault("$inc", {})["balance"] = milestone_reward
                 update_payload["$addToSet"] = {"leagues_unlocked": new_league_info['name']}
 
-            await users_collection.update_one(
+            await db.users.update_one(
                 {"user_id": user_id},
                 update_payload,
                 upsert=True

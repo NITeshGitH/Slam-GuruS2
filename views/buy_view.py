@@ -1,6 +1,7 @@
 import discord
 from discord.ui import Button, View, Select
-from config import users_collection, active_buy_transactions, CARD_INVENTORY_LIMIT
+from db import db
+from config import active_buy_transactions, CARD_INVENTORY_LIMIT
 from utils import synchronize_selected_cards
 from typing import Optional
 
@@ -67,23 +68,22 @@ class BuyCardView(View):
 
         try:
             # Get user's current balance
-            user_data = await users_collection.find_one({"user_id": self.user_id})
+            user_data = await db.users.find_one({"user_id": self.user_id})
             if not user_data:
                 await interaction.response.send_message("User data not found!", ephemeral=True)
                 return
 
-            current_balance = user_data.get("balance", 0)
+            current_balance = user_data.get("balance", 0) if isinstance(user_data, dict) else 0
             if current_balance < self.card_data["value"]:
                 await interaction.followup.send(
                     f"You don't have enough coins! You need {self.card_data['value']:,} <:wcoin:1345744175068352543>",
                     ephemeral=True
                 )
                 return
-
             new_balance = current_balance - self.card_data["value"]
             
             # Get the next unique ID for the new card
-            user_cards = user_data.get("cards", [])
+            user_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
             next_id = 1
             if user_cards:
                 next_id = max(int(card.get("_id", 0)) for card in user_cards) + 1
@@ -109,7 +109,7 @@ class BuyCardView(View):
             # Synchronize selected_cards with the updated card IDs
             await synchronize_selected_cards(self.user_id, sorted_cards)
 
-            await users_collection.update_one(
+            await db.users.update_one(
                 {"user_id": self.user_id},
                 {
                     "$set": {

@@ -2,7 +2,8 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 from cogs.leaderboard import LeaderboardDatabaseService
-from config import users_collection, check_rate_limit
+from db import db
+from config import check_rate_limit
 import logging
 import traceback
 import asyncio
@@ -36,8 +37,8 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class ProfileDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
-        return await users_collection.find_one({"user_id": user_id})
+    async def get_user_data(user_id): # type: ignore
+        return await db.users.find_one({"user_id": user_id})
 
 class Profile(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -67,13 +68,13 @@ class Profile(commands.Cog):
                 await interaction.followup.send(message, ephemeral=True)
                 return
 
-            selected_cards = user_data.get("selected_cards", [])
+            selected_cards = user_data.get("selected_cards", []) if isinstance(user_data, dict) else []
             team_value = sum(card.get("sale_value", 0) for card in selected_cards)
             team_ovr = int(sum(card.get("ovr", 0) for card in selected_cards) / 3) if selected_cards else 0
-            balance = user_data.get("balance", 0)
-            win_streak = user_data.get("battle_streak", 0)
+            balance = user_data.get("balance", 0) if isinstance(user_data, dict) else 0
+            win_streak = user_data.get("battle_streak", 0) if isinstance(user_data, dict) else 0
             # Use the efficient ranking function from the Leaderboard service
-            trophies = user_data.get("trophies", 0)
+            trophies = user_data.get("trophies", 0) if isinstance(user_data, dict) else 0
             league_info = get_league_info(trophies)
             global_ranking, _ = await LeaderboardDatabaseService.get_user_rank_by_team_value(target_user_id)
 
@@ -96,7 +97,7 @@ class Profile(commands.Cog):
             embed.add_field(name="__Ring Match Standing__", value=league_stats, inline=False)
 
             # Add creation date to footer if available
-            creation_date = user_data.get("created_at")
+            creation_date = user_data.get("created_at") if isinstance(user_data, dict) else None
             footer_text = f"Owner: {target_user.display_name}"
             if creation_date:
                 # Ensure it's a datetime object before formatting

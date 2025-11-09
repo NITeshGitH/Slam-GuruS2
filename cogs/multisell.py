@@ -1,7 +1,8 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-from config import users_collection, active_sell_transactions, check_rate_limit
+from db import db
+from config import active_sell_transactions, check_rate_limit
 from views.multisell_view import ConfirmMultisellView, MultisellDatabaseService
 import logging
 import traceback
@@ -12,7 +13,7 @@ from datetime import datetime, timedelta
 logger = logging.getLogger(__name__)
 
 # Constants
-COMMAND_COOLDOWN = 240
+COMMAND_COOLDOWN = 240 # type: ignore
 
 class Multisell(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -55,7 +56,7 @@ class Multisell(commands.Cog):
                 )
                 return
             user_data = await MultisellDatabaseService.get_user_data(user_id)
-            if not user_data or "cards" not in user_data or not user_data["cards"]:
+            if not isinstance(user_data, dict) or not user_data.get("cards"):
                 await interaction.followup.send(
                     "You don't have any cards to sell!",
                     ephemeral=True
@@ -64,7 +65,7 @@ class Multisell(commands.Cog):
 
             if start_id > end_id:
                 start_id, end_id = end_id, start_id
-            cards = user_data["cards"]
+            cards = user_data.get("cards", [])
             cards_to_sell = [card for card in cards if "_id" in card and start_id <= card["_id"] <= end_id]
             total_value = sum(card.get("sale_value", 0) for card in cards_to_sell)
             if not cards_to_sell:
@@ -106,7 +107,7 @@ class Multisell(commands.Cog):
                     embed.add_field(name="Cards to Sell", value=card_list[:1024], inline=False)
             if len(card_total_by_rarities) > 0:
                 embed.add_field(name="Rarity Distribution", value=rarity_distribution, inline=True)
-            selected_cards = user_data.get("selected_cards", [])
+            selected_cards = user_data.get("selected_cards", []) if isinstance(user_data, dict) else []
             selected_in_range = any(card in cards_to_sell for card in selected_cards)
             if selected_in_range:
                 embed.add_field(

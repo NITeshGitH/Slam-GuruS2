@@ -2,8 +2,10 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 import random
-from datetime import datetime, timedelta
-from config import users_collection, slots_cooldowns, check_rate_limit
+from datetime import datetime, timedelta, timezone
+from pymongo.results import UpdateResult
+from db import db
+from config import check_rate_limit
 import logging
 import traceback
 import asyncio
@@ -57,19 +59,28 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class SlotsDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
     
     @staticmethod
     @with_database_retry()
-    async def update_user_balance(user_id, balance_change: int):
+    async def update_user_balance(user_id, balance_change: int): # type: ignore
         """Update user's balance atomically using $inc."""
-        result = await users_collection.update_one(
+        result = await db.users.update_one(
             {"user_id": user_id},
             {"$inc": {"balance": balance_change}}
         )
-        return result.modified_count > 0
+        return isinstance(result, UpdateResult) and result.modified_count > 0
+    
+    @staticmethod
+    @with_database_retry()
+    async def update_slots_cooldown(user_id, next_slots_time): # type: ignore
+        """Update user's next slots time"""
+        return await db.users.update_one(
+            {"user_id": user_id},
+            {"$set": {"next_slots_time": next_slots_time}}
+        )
 
 class Slots(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -100,13 +111,17 @@ class Slots(commands.Cog):
                 logger.warning(f"User {user_id} attempted to start multiple slots games")
                 return
                 
-            current_time = datetime.now()
+            current_time = datetime.now(timezone.utc)
+            user_data = await SlotsDatabaseService.get_user_data(user_id)
             
             # Check cooldown
-            if user_id in slots_cooldowns:
-                time_diff = current_time - slots_cooldowns[user_id]
-                if time_diff < timedelta(minutes=SLOTS_COOLDOWN_MINUTES):
-                    remaining = timedelta(minutes=SLOTS_COOLDOWN_MINUTES) - time_diff
+            next_slots_time = user_data.get("next_slots_time") if isinstance(user_data, dict) else None
+            if next_slots_time:
+                if next_slots_time.tzinfo is None:
+                    next_slots_time = next_slots_time.replace(tzinfo=timezone.utc)
+
+                if current_time < next_slots_time:
+                    remaining = next_slots_time - current_time
                     minutes = int(remaining.total_seconds() / 60)
                     seconds = int(remaining.total_seconds() % 60)
                     
@@ -115,7 +130,7 @@ class Slots(commands.Cog):
                         description=f"You need to wait **{minutes}m {seconds}s** before using slots again!",
                         color=discord.Color.red()
                     )
-                    cooldown_embed.set_thumbnail(url="https://i.imgur.com/Pij3ldK.gif")
+                    cooldown_embed.set_thumbnail(url="https://i.imgur.com/Pij3ldK.gif") # type: ignore
                     await interaction.followup.send(embed=cooldown_embed)
                     logger.info(f"User {user_id} attempted to use slots on cooldown, {minutes}m {seconds}s remaining")
                     return
@@ -134,7 +149,6 @@ class Slots(commands.Cog):
             
             try:
                 # Get user data
-                user_data = await SlotsDatabaseService.get_user_data(user_id)
                 if not user_data:
                     await interaction.response.send_message(
                         "You don't have an account. Please use the `/reset` command to create one.",
@@ -145,7 +159,7 @@ class Slots(commands.Cog):
                     return
                 
                 # Check if user has enough balance
-                current_balance = user_data.get("balance", 0)
+                current_balance = user_data.get("balance", 0) if isinstance(user_data, dict) else 0
                 if current_balance < bet:
                     await interaction.response.send_message(
                         f"You don't have enough coins for this bet! You need {bet:,} <:wcoin:1345744175068352543> but have {current_balance:,}.",
@@ -238,7 +252,8 @@ class Slots(commands.Cog):
                 embed.set_footer(text=f"Multipliers: {multiplier_info}")
                 
                 # Add cooldown after successful slot use
-                slots_cooldowns[user_id] = current_time
+                next_spin = current_time + timedelta(minutes=SLOTS_COOLDOWN_MINUTES)
+                await SlotsDatabaseService.update_slots_cooldown(user_id, next_spin)
                 
                 await interaction.response.send_message(embed=embed)
                 

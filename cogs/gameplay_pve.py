@@ -1,6 +1,6 @@
 import random
 from .gameplay_utils import Fighter, CommentaryEngine, STYLE_ADVANTAGE
-from .ai_decision_making import SmartPVEAI
+from ai_decision_making import SmartPVEAI
 import logging
 
 logger = logging.getLogger(__name__)
@@ -22,10 +22,8 @@ class RingBattleHandler:
         self.fighter1 = Fighter(user1, card1)
         self.fighter2 = Fighter(ai_user, ai_opponent_card)
 
-        # Assign random strategies
-        self.fighter1.match_strategy = random.choice(["Chain Wrestler", "Aggressor", "Daredevil", "Powerhouse"])
-        self.fighter2.match_strategy = random.choice(["Chain Wrestler", "Aggressor", "Daredevil", "Powerhouse"])
-
+        # Create AI controllers for both fighters for a full simulation
+        self.player_ai_controller = SmartPVEAI(self.fighter1)
         self.ai_controller = SmartPVEAI(self.fighter2)
 
     async def run_simulation(self):
@@ -57,7 +55,7 @@ class RingBattleHandler:
         round_logs = []
 
         # Get moves from AI for both sides (since it's full simulation)
-        p1_approach, p1_move_idx, p1_push_pace, p1_finisher = self._get_player_ai_move(self.fighter1, self.fighter2, round_num)
+        p1_approach, p1_move_idx, p1_push_pace, p1_finisher = self.player_ai_controller.choose_approach_and_move(self.fighter2, round_num)
         p2_approach, p2_move_idx, p2_push_pace, p2_finisher = self.ai_controller.choose_approach_and_move(self.fighter1, round_num)
 
         # Store selections
@@ -89,35 +87,6 @@ class RingBattleHandler:
         round_logs.append(self._get_status_text(round_num))
 
         return round_logs
-
-    def _get_player_ai_move(self, fighter, opponent, round_num):
-        """AI logic for player's card in simulation"""
-        # This is a simplified version of SmartPVEAI for the player's side in the simulation
-        health_ratio = fighter.health / fighter.max_health
-        stam = fighter.stamina
-
-        if stam < 20:
-            approach = "Rest/Counter"
-        elif health_ratio > 0.6:
-            approach = random.choice(["Strike", "Grapple"])
-        elif health_ratio < 0.3:
-            approach = "Rest/Counter"
-        else:
-            approach = random.choice(["Strike", "Grapple", "Rest/Counter"])
-
-        moves_in_category = fighter.get_moves_by_category(approach)
-        move_index = -1
-        if moves_in_category:
-            move_indices = [idx for idx, move in enumerate(fighter.card.get("moves", [])) if move and move.get("name") in [m.get("name") for m in moves_in_category]]
-            if move_indices:
-                move_index = random.choice(move_indices)
-
-        push_pace = (fighter.stamina > 60 and random.random() < 0.3)
-        if fighter.stamina < 35:
-            push_pace = False
-        finisher = (fighter.momentum >= 5 and random.random() < 0.6)
-
-        return approach, move_index, push_pace, finisher
 
     def _resolve_lockup(self):
         """Resolve the approach lock-up"""

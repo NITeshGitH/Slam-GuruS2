@@ -1,13 +1,15 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-from config import users_collection, cards_collection, check_rate_limit
+from db import db
+from config import check_rate_limit
 import logging
 import traceback
 from utilss.checks import check_maintenance
 import asyncio
 from functools import wraps
-from typing import Optional
+from typing import Optional, cast
+from motor.motor_asyncio import AsyncIOMotorCursor
 # Set up logging with proper format
 logger = logging.getLogger(__name__)
 
@@ -39,25 +41,26 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class SelectDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
     
     @staticmethod
     @with_database_retry()
-    async def update_selected_cards(user_id, selected_cards):
+    async def update_selected_cards(user_id, selected_cards): # type: ignore
         """Update user's selected cards with retry mechanism"""
-        return await users_collection.update_one(
+        return await db.users.update_one(
             {"user_id": user_id},
             {"$set": {"selected_cards": selected_cards}}
         )
     
     @staticmethod
     @with_database_retry()
-    async def fetch_all_cards():
+    async def fetch_all_cards(): # type: ignore
         """Fetch all cards with retry mechanism"""
         try:
-            cards = await cards_collection.find().to_list(length=None)
+            cursor = cast(AsyncIOMotorCursor, await db.cards.find())
+            cards = await cursor.to_list(length=None)
             return cards
         except Exception as e:
             logger.error(f"Error fetching cards from MongoDB: {e}")
@@ -293,7 +296,7 @@ class Select(commands.Cog):
                 return
 
             # Get the user's cards
-            user_cards = user_data.get("cards", [])
+            user_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
             
             if not user_cards:
                 await interaction.followup.send(

@@ -1,18 +1,18 @@
 import logging
 import random
 import traceback
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 import discord
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, cast
+from motor.motor_asyncio import AsyncIOMotorCursor
+from pymongo.results import UpdateResult
 import asyncio
+from db import db
 from config import (
     CARD_INVENTORY_LIMIT,
     MAX_DROPDOWN_OPTIONS,
-    cards_collection,
-    check_rate_limit,
-    claim_cooldowns,
-    users_collection,
+    check_rate_limit
 )
 from discord import app_commands
 from discord.ext import commands
@@ -71,24 +71,25 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class ClaimDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
     
     @staticmethod
     @with_database_retry()
-    async def fetch_all_cards():
+    async def fetch_all_cards(): # type: ignore
         """Fetch all cards from the database"""
-        return await cards_collection.find().to_list(length=None)
+        cursor = cast(AsyncIOMotorCursor, await db.cards.find())
+        return await cursor.to_list(length=None)
     
     @staticmethod
     @with_database_retry()
-    async def add_card_to_user(user_id, card_data):
+    async def add_card_to_user(user_id, card_data): # type: ignore
         """Add a card to user's collection and sort all cards by OVR and name"""
         try:
             # First get the current cards
-            user_data = await users_collection.find_one({"user_id": user_id})
-            existing_cards = user_data.get("cards", []) if user_data else []
+            user_data = await db.users.find_one({"user_id": user_id})
+            existing_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
             
             # Add new card
             existing_cards.append(card_data)
@@ -103,7 +104,7 @@ class ClaimDatabaseService:
                 card['_id'] = i
             
             # Update with sorted cards
-            result = await users_collection.update_one(
+            result = await db.users.update_one(
                 {"user_id": user_id},
                 {
                     "$set": {"cards": sorted_cards, "total_cards": len(sorted_cards)}
@@ -114,7 +115,7 @@ class ClaimDatabaseService:
             # Synchronize selected_cards with the updated card IDs
             await synchronize_selected_cards(user_id, sorted_cards)
             
-            return result.modified_count > 0
+            return isinstance(result, UpdateResult) and result.modified_count > 0
         except Exception as e:
             logger.error(f"Error in add_card_to_user: {e}")
             logger.error(traceback.format_exc())
@@ -122,14 +123,23 @@ class ClaimDatabaseService:
     
     @staticmethod
     @with_database_retry()
-    async def update_user_balance(user_id, amount):
+    async def update_user_balance(user_id, amount): # type: ignore
         """Update user's balance"""
-        result = await users_collection.update_one(
+        result = await db.users.update_one(
             {"user_id": user_id},
             {"$inc": {"balance": amount}},
             upsert=True
         )
-        return result.modified_count > 0
+        return isinstance(result, UpdateResult) and result.modified_count > 0
+    
+    @staticmethod
+    @with_database_retry()
+    async def update_claim_cooldown(user_id, next_claim_time): # type: ignore
+        """Update user's next claim time"""
+        return await db.users.update_one(
+            {"user_id": user_id},
+            {"$set": {"next_claim_time": next_claim_time}}
+        ) # This one returns the result directly, so the check will be at the call site.
 
 class ClaimView(View):
     def __init__(self, card: Dict[str, Any], interaction: discord.Interaction, embed: discord.Embed):
@@ -173,7 +183,7 @@ class ClaimView(View):
                 )
                 return
                 
-            existing_cards = user_data.get("cards", [])
+            existing_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
             
             # Determine the next _id
             next_id = 0
@@ -260,7 +270,7 @@ class ClaimView(View):
                     logger.warning(f"Could not find user data for {user_id} during timeout auto-claim")
                     return
                     
-                existing_cards = user_data.get("cards", [])
+                existing_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
                 
                 # Determine the next _id
                 next_id = 0
@@ -397,7 +407,7 @@ class FullInventoryClaimView(View):
                 )
                 logger.error(f"Could not find user data for {user_id} in replace_callback.")
                 return
-            existing_cards = user_data.get("cards", [])
+            existing_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
             
             # Create new card data with the same ID as the replaced card
             new_card_data = create_card_dict(self.card, card_id_to_replace, 100)
@@ -416,12 +426,12 @@ class FullInventoryClaimView(View):
                 card['_id'] = i
             
             # Update user's cards with sorted list
-            result = await users_collection.update_one(
+            result = await db.users.update_one(
                 {"user_id": user_id},
                 {"$set": {"cards": sorted_cards}}
             )
             
-            if result.modified_count:
+            if isinstance(result, UpdateResult) and result.modified_count > 0:
                 self.claimed = True
                 await interaction.edit_original_response(
                     content=f"{interaction.user.mention} has replaced **{replaced_player_name}** with **{self.card['player_name']}**",
@@ -594,13 +604,17 @@ class Claim(commands.Cog):
                 logger.info(f"User {user_id} attempted to claim without an account")
                 return
             
-            current_time = datetime.now()
+            current_time = datetime.now(timezone.utc)
             
             # Check cooldown
-            if user_id in claim_cooldowns:
-                time_diff = current_time - claim_cooldowns[user_id]
-                if time_diff < timedelta(hours=CLAIM_COOLDOWN_HOURS):
-                    remaining = timedelta(hours=CLAIM_COOLDOWN_HOURS) - time_diff
+            next_claim_time = user_data.get("next_claim_time") if isinstance(user_data, dict) else None
+            if next_claim_time:
+                # Ensure next_claim_time is timezone-aware
+                if next_claim_time.tzinfo is None:
+                    next_claim_time = next_claim_time.replace(tzinfo=timezone.utc)
+
+                if current_time < next_claim_time:
+                    remaining = next_claim_time - current_time
                     minutes = int(remaining.total_seconds() / 60)
                     seconds = int(remaining.total_seconds() % 60)
                     
@@ -652,8 +666,7 @@ class Claim(commands.Cog):
                 # Set image in embed if available
                 if selected_card.get("card_image_url"):
                     embed.set_image(url=selected_card["card_image_url"])
-                
-                user_cards = user_data.get("cards", [])
+                user_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
                 
                 if len(user_cards) < CARD_INVENTORY_LIMIT:
                     view = ClaimView(selected_card, interaction, embed)
@@ -685,7 +698,8 @@ class Claim(commands.Cog):
                     view.message = message
                 
                 # Update cooldown
-                claim_cooldowns[user_id] = current_time
+                next_claim = current_time + timedelta(hours=CLAIM_COOLDOWN_HOURS)
+                await ClaimDatabaseService.update_claim_cooldown(user_id, next_claim)
                 logger.info(f"User {user_id} initiated claim for {selected_card['player_name']}")
             except Exception as e:
                 logger.error(f"Error displaying claim card: {e}")

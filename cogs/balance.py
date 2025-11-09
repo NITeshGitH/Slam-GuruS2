@@ -1,7 +1,8 @@
 from discord import app_commands
 import discord
 from discord.ext import commands
-from config import users_collection, check_rate_limit
+from db import db
+from config import check_rate_limit
 import logging
 import traceback
 import asyncio
@@ -37,9 +38,9 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class BalanceDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
 
 class Balance(commands.Cog):
     def __init__(self, bot):
@@ -84,8 +85,8 @@ class Balance(commands.Cog):
                 embed.set_thumbnail(url=target_user.display_avatar.url)
             
             # Get balance and xp stars with proper formatting
-            balance = user_data.get('balance', 0)
-            xp_stars = user_data.get('xp_star', 0)
+            balance = user_data.get('balance', 0) if isinstance(user_data, dict) else 0
+            xp_stars = user_data.get('xp_star', 0) if isinstance(user_data, dict) else 0
             
             # Add balance field with coin emoji
             embed.add_field(

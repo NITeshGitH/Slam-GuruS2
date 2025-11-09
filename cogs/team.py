@@ -1,7 +1,8 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-from config import users_collection, check_rate_limit
+from db import db
+from config import check_rate_limit
 import logging
 import traceback
 import asyncio
@@ -37,9 +38,9 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class TeamDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
 
 class Team(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -76,7 +77,7 @@ class Team(commands.Cog):
                 return
 
             # Get the selected cards
-            selected_cards = user_data.get("selected_cards", None)
+            selected_cards = user_data.get("selected_cards", None) if isinstance(user_data, dict) else None
 
             # Create an embed to show the selected team
             # Sort the selected cards by OVR in descending order if they exist

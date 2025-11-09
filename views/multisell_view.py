@@ -1,8 +1,10 @@
 import discord
-from discord.ui import Button, View, Select
-from config import users_collection, active_sell_transactions
+from discord.ui import Button, View
+from db import db
+from config import active_sell_transactions
 import logging
 import traceback
+from pymongo.results import UpdateResult
 import asyncio
 from functools import wraps
 from utils import synchronize_selected_cards
@@ -33,7 +35,7 @@ class MultisellDatabaseService:
     @with_database_retry()
     async def get_user_data(user_id):
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
     
     @staticmethod
     @with_database_retry()
@@ -45,8 +47,8 @@ class MultisellDatabaseService:
         """Sell all cards within the specified _id range"""
         try:
             # Get user data first
-            user_data = await users_collection.find_one({"user_id": user_id})
-            if not user_data or "cards" not in user_data:
+            user_data = await db.users.find_one({"user_id": user_id})
+            if not isinstance(user_data, dict) or not user_data.get("cards"):
                 return {"success": False, "error": "User data not found or no cards available"}
             
             cards = user_data.get("cards", [])
@@ -80,7 +82,7 @@ class MultisellDatabaseService:
                     updated_selected_cards.append(card)
             
             # Update database
-            result = await users_collection.update_one(
+            result = await db.users.update_one(
                 {"user_id": user_id},
                 {
                     "$set": {
@@ -94,22 +96,22 @@ class MultisellDatabaseService:
                 }
             )
             
-            if result.modified_count == 0:
+            if not (isinstance(result, UpdateResult) and result.modified_count > 0):
                 return {"success": False, "error": "Failed to update database"}
             
             # Reindex all remaining cards
             try:
                 # Get the updated user data
-                updated_user_data = await users_collection.find_one({"user_id": user_id})
-                if updated_user_data and "cards" in updated_user_data:
-                    updated_cards = sorted(updated_user_data["cards"], 
+                updated_user_data = await db.users.find_one({"user_id": user_id})
+                if isinstance(updated_user_data, dict) and "cards" in updated_user_data:
+                    updated_cards = sorted(updated_user_data.get("cards", []), 
                         key=lambda x: (-x.get('ovr', 0), x.get('player_name', '').lower()))
                     # Reindex cards after sorting
                     for i, card in enumerate(updated_cards):
                         card["_id"] = i
                     
                     # Update the user document with reindexed cards
-                    await users_collection.update_one(
+                    await db.users.update_one(
                         {"user_id": user_id},
                         {"$set": {"cards": updated_cards}}
                     )

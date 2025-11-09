@@ -6,6 +6,8 @@ import asyncio
 import logging
 import random
 
+from typing import cast
+from motor.motor_asyncio import AsyncIOMotorCursor
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -41,23 +43,25 @@ class WweBot(commands.Bot):
         return True
 
     async def setup_hook(self):
-        # Initialize database
-        from config import init_db, maintenance_collection, bans_collection, banned_users
-        if await init_db():
+        from db import db
+        from config import banned_users
+        if db and await db.init_indexes():
             logger.info("Database initialized successfully")
-            from cogs.bot_grace_utils import record_restart_time
+            from bot_grace_utils import record_restart_time
             await record_restart_time()
         else:
             logger.error("Failed to initialize database")
 
-        banned_users.clear()
-        async for ban in bans_collection.find({}, {"user_id": 1}):
+        banned_users.clear() # type: ignore
+        # We must await the find() method to get the cursor object for iteration
+        cursor = cast(AsyncIOMotorCursor, await db.bans.find({}, {"user_id": 1}))
+        async for ban in cursor:
             banned_users.add(int(ban["user_id"]))
         logger.info(f"Loaded {len(banned_users)} banned users from the database.")
 
 
-        maintenance_status = await maintenance_collection.find_one({"_id": "maintenance_status"})
-        if maintenance_status and maintenance_status.get("is_active"):
+        maintenance_status = await db.maintenance.find_one({"_id": "maintenance_status"})
+        if isinstance(maintenance_status, dict) and maintenance_status.get("is_active"):
             self.maintenance_mode = True
             logger.warning("Bot is starting in MAINTENANCE MODE.")
         else:
@@ -65,8 +69,6 @@ class WweBot(commands.Bot):
         for filename in os.listdir('./cogs'):
             if filename.endswith('.py') and not filename.startswith('__'):
                 if filename.startswith('gameplay_') and filename != 'gameplay.py':
-                    continue
-                if filename in ['bot_grace_utils.py']:
                     continue
                 try:
                     await self.load_extension(f'cogs.{filename[:-3]}')
@@ -108,6 +110,7 @@ class WweBot(commands.Bot):
 
     async def _rotate_activity(self):
         try:
+            from db import db
             activity_templates = [
                 (discord.ActivityType.watching, "{guild_count} servers"),
                 (discord.ActivityType.watching, "{user_count} wrestlers battle"),
@@ -118,12 +121,11 @@ class WweBot(commands.Bot):
                 (discord.ActivityType.playing, "/claim"),
             ]
             
-            from config import users_collection
-
             while True:
                 activity_type, template = random.choice(activity_templates)
                 guild_count = len(self.guilds)
-                user_count = await users_collection.count_documents({})
+                # Use the new db object to get the user count
+                user_count = await db.users.count_documents({}) if db else 0
                 status_text = template.format(guild_count=guild_count, user_count=user_count)
                 
                 await self.change_presence(activity=discord.Activity(type=activity_type, name=status_text))

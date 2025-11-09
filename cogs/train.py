@@ -3,7 +3,8 @@ from discord.ext import commands
 import random
 from discord import app_commands
 from discord.ui import Select, View, Button
-from config import users_collection, check_rate_limit
+from db import db
+from config import check_rate_limit
 import logging
 import traceback
 from utilss.checks import check_maintenance
@@ -12,6 +13,7 @@ from moves_database import WRESTLER_MOVES
 import asyncio
 from typing import Optional
 from functools import wraps
+from pymongo.results import UpdateResult
 
 # Set up logging with proper format
 logger = logging.getLogger(__name__)
@@ -59,13 +61,13 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class TrainDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": str(user_id)})
+        return await db.users.find_one({"user_id": str(user_id)})
     
     @staticmethod
     @with_database_retry()
-    async def update_card_with_move(user_id, card_id, new_moves, update_selected=False, selected_card_index=-1, move_cost=50000):
+    async def update_card_with_move(user_id, card_id, new_moves, update_selected=False, selected_card_index=-1, move_cost=50000): # type: ignore
         """Update card with the new move"""
         update_operations = {
             "$set": {f"cards.$.moves": new_moves},
@@ -77,7 +79,7 @@ class TrainDatabaseService:
             update_operations["$set"][f"selected_cards.{selected_card_index}.moves"] = new_moves
 
         # Update card with the selected move and deduct coins
-        result = await users_collection.update_one(
+        result = await db.users.update_one(
             {
                 "user_id": str(user_id),
                 "cards._id": card_id
@@ -85,7 +87,7 @@ class TrainDatabaseService:
             update_operations
         )
         
-        return result.modified_count > 0
+        return isinstance(result, UpdateResult) and result.modified_count > 0
 
 class MoveSelect(Select):
     def __init__(self, moves, user_id, card_id, card_name, current_level, move_index, card_ovr):
@@ -132,7 +134,7 @@ class MoveSelect(Select):
                 )
                 return
                 
-            current_balance = user_data.get('balance', 0)
+            current_balance = user_data.get('balance', 0) if isinstance(user_data, dict) else 0
             
             if current_balance < move_cost:
                 await interaction.response.send_message(
@@ -142,10 +144,10 @@ class MoveSelect(Select):
                 return
 
             # First try to find the user document
-            user_data = await users_collection.find_one({"user_id": self.user_id})
+            user_data = await db.users.find_one({"user_id": self.user_id})
             card = None
 
-            if user_data and "cards" in user_data:
+            if isinstance(user_data, dict) and "cards" in user_data:
                 # Find the specific card by _id
                 for card_doc in user_data["cards"]:
                     if str(card_doc.get("_id")) == str(self.card_id):
@@ -219,7 +221,7 @@ class ConfirmTrainingView(View):
 
         try:
             # Get user data with consistent string ID
-            user_data = await users_collection.find_one({"user_id": str(self.user_id)})
+            user_data = await db.users.find_one({"user_id": str(self.user_id)})
             if not user_data:
                 await interaction.response.send_message("Could not find your data. Please try again.", ephemeral=True)
                 return
@@ -227,20 +229,20 @@ class ConfirmTrainingView(View):
             await interaction.response.defer()
             
             # Find the user document
-            user_data = await users_collection.find_one({"user_id": self.user_id})
+            user_data = await db.users.find_one({"user_id": self.user_id})
             if not user_data:
                 await interaction.followup.send("User not found. Please try again.")
                 return
             
             # Check if user has enough coins
-            current_balance = user_data.get('balance', 0)
+            current_balance = user_data.get('balance', 0) if isinstance(user_data, dict) else 0
             if current_balance < self.move_cost:
                 await interaction.followup.send(f"You need {self.move_cost:,} coins to learn a move!")
                 return
             
             # Find the card in the user's cards
             card_index = None
-            for i, card in enumerate(user_data.get("cards", [])):
+            for i, card in enumerate(user_data.get("cards", []) if isinstance(user_data, dict) else []):
                 if str(card.get("_id")) == str(self.card_id):
                     card_index = i
                     break
@@ -250,7 +252,11 @@ class ConfirmTrainingView(View):
                 return
             
             # Get the current card
-            card = user_data["cards"][card_index]
+            card = user_data.get("cards", [])[card_index] if isinstance(user_data, dict) else None
+
+            if not isinstance(card, dict):
+                await interaction.followup.send("An error occurred while retrieving card data.", ephemeral=True)
+                return
             
             # Ensure the card has a moves array
             if "moves" not in card or card["moves"] is None:
@@ -263,7 +269,7 @@ class ConfirmTrainingView(View):
             card["moves"][self.move_index] = self.selected_move
             
             # Update in database
-            await users_collection.update_one(
+            await db.users.update_one(
                 {"user_id": self.user_id},
                 {
                     "$set": {f"cards.{card_index}.moves": card["moves"]},
@@ -272,10 +278,10 @@ class ConfirmTrainingView(View):
             )
             
             # Also update in selected_cards if this card is selected
-            if "selected_cards" in user_data:
+            if isinstance(user_data, dict) and "selected_cards" in user_data:
                 for i, selected_card in enumerate(user_data["selected_cards"]):
                     if str(selected_card.get("_id")) == str(self.card_id):
-                        await users_collection.update_one(
+                        await db.users.update_one(
                             {"user_id": self.user_id},
                             {"$set": {f"selected_cards.{i}.moves": card["moves"]}}
                         )
@@ -487,7 +493,7 @@ class Train(commands.Cog):
                 )
                 return
 
-            cards = [card for card in user_data.get("cards", []) if player.lower() == card.get("player_name", "").lower()]
+            cards = [card for card in (user_data.get("cards", []) if isinstance(user_data, dict) else []) if player.lower() == card.get("player_name", "").lower()]
 
             if not cards:
                 await interaction.response.send_message(
@@ -608,14 +614,13 @@ class Train(commands.Cog):
     async def train_move(self, user_id, card_id, move_index, selected_move):
         try:
             # Find the user document first
-            user_data = await users_collection.find_one({"user_id": user_id})
-            if not user_data or "cards" not in user_data:
+            user_data = await db.users.find_one({"user_id": user_id}) # type: ignore
+            if not isinstance(user_data, dict) or not user_data.get("cards"):
                 logger.error(f"User {user_id} not found or has no cards")
                 return False, "User not found or has no cards"
-            
             # Find the card to update
             card_index = None
-            for i, card in enumerate(user_data["cards"]):
+            for i, card in enumerate(user_data.get("cards", [])):
                 if str(card.get("_id")) == str(card_id) or str(card.get("card_id")) == str(card_id):
                     card_index = i
                     break
@@ -625,7 +630,11 @@ class Train(commands.Cog):
                 return False, "Card not found"
             
             # Get the current card data
-            card = user_data["cards"][card_index]
+            card = user_data.get("cards", [])[card_index] if isinstance(user_data, dict) else None
+
+            if not isinstance(card, dict): # type: ignore
+                logger.error(f"Could not retrieve card data for card_id {card_id} for user {user_id}")
+                return False, "An error occurred while retrieving card data."
             
             # Ensure the card has a moves array
             if "moves" not in card or card["moves"] is None:
@@ -643,23 +652,23 @@ class Train(commands.Cog):
             card["moves"][move_index] = selected_move
             
             # Update the card in the database
-            update_result = await users_collection.update_one(
+            update_result = await db.users.update_one(
                 {"user_id": user_id, "cards._id": card_id},
                 {"$set": {f"cards.$.moves.{move_index}": selected_move}}
             )
             
-            if update_result.modified_count == 0:
+            if not (isinstance(update_result, UpdateResult) and update_result.modified_count > 0):
                 logger.error(f"Failed to update moves for card {card_id}")
                 return False, "Failed to update the card"
             
             logger.info(f"Successfully trained move for card {card_id}, move index {move_index}")
 
             # After updating the card moves, also update selected_cards if this card is selected
-            if user_data.get("selected_cards"):
+            if isinstance(user_data, dict) and user_data.get("selected_cards"):
                 for i, selected_card in enumerate(user_data["selected_cards"]):
                     if str(selected_card.get("_id")) == str(card_id):
                         # Update the move in the selected card too
-                        await users_collection.update_one(
+                        await db.users.update_one(
                             {"user_id": user_id},
                             {"$set": {f"selected_cards.{i}.moves": card["moves"]}}
                         )

@@ -6,7 +6,7 @@ import random
 import logging
 import time
 from typing import Dict, List, Optional, Set
-from config import users_collection
+from db import db
 from trivia_questions import TRIVIA_QUESTIONS
 from utilss.checks import check_maintenance
 from utilss.history import log_claim_action
@@ -22,17 +22,17 @@ class TriviaDatabaseService:
     @staticmethod
     async def award_coins(user_id: int) -> Optional[int]:
         """Calculates reward based on streak, awards coins, and returns the reward amount."""
-        try:
-            user_data = await users_collection.find_one({"user_id": str(user_id)})
-            streak = user_data.get("trivia_streak", 0) if user_data else 0
+        try: # type: ignore
+            user_data = await db.users.find_one({"user_id": str(user_id)})
+            streak = user_data.get("trivia_streak", 0) if isinstance(user_data, dict) else 0
             
             # Calculate reward
             reward = REWARD_COINS
             if streak > 5:
                 reward //= 2
 
-            # Update DB
-            await users_collection.update_one(
+            # Update DB # type: ignore
+            await db.users.update_one(
                 {"user_id": str(user_id)},
                 {"$inc": {"balance": reward, "trivia_correct": 1, "trivia_total": 1, "trivia_streak": 1}},
                 upsert=True
@@ -46,8 +46,8 @@ class TriviaDatabaseService:
     @staticmethod
     async def record_incorrect_answer(user_id: int):
         """Updates stats for an incorrect answer and resets streak."""
-        try:
-            await users_collection.update_one(
+        try: # type: ignore
+            await db.users.update_one(
                 {"user_id": str(user_id)},
                 {
                     "$inc": {"trivia_total": 1},

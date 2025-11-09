@@ -3,7 +3,7 @@ from discord.ext import commands
 from discord import app_commands
 import asyncio
 import random
-from config import users_collection
+from db import db
 from functools import wraps
 import logging
 import traceback
@@ -46,9 +46,9 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class GameplayDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": str(user_id)})
+        return await db.users.find_one({"user_id": str(user_id)})
 
     @staticmethod
     @with_database_retry()
@@ -71,7 +71,7 @@ class GameplayDatabaseService:
                 "$set": {"battle_streak": 0}
             }
 
-        await users_collection.update_one(
+        await db.users.update_one(
             {"user_id": str(user_id)},
             update_query,
             upsert=True
@@ -80,8 +80,8 @@ class GameplayDatabaseService:
     @staticmethod
     @with_database_retry()
     async def apply_inactivity_penalty(user_id, penalty_amount: int):
-        """Apply a coin penalty (negative balance increment) for inactivity."""
-        await users_collection.update_one(
+        """Apply a coin penalty (negative balance increment) for inactivity.""" # type: ignore
+        await db.users.update_one(
             {"user_id": str(user_id)},
             {"$inc": {"balance": -abs(penalty_amount)}}
         )
@@ -107,14 +107,14 @@ class GamePlay(commands.Cog):
 
         # Fetch and validate challenger's data
         challenger_data = await GameplayDatabaseService.get_user_data(challenger.id)
-        if not challenger_data or not challenger_data.get("selected_cards"):
+        if not challenger_data or not (challenger_data.get("selected_cards") if isinstance(challenger_data, dict) else None):
             await interaction.followup.send("You need to set up your team first! Use the `/select` command.", ephemeral=True)
             return None, None, None, None
 
         # Handle direct challenge
         if opponent:
             opponent_data = await GameplayDatabaseService.get_user_data(opponent.id)
-            if not opponent_data or not opponent_data.get("selected_cards"):
+            if not opponent_data or not (opponent_data.get("selected_cards") if isinstance(opponent_data, dict) else None):
                 await interaction.followup.send(f"{opponent.display_name} hasn't set up their team yet!", ephemeral=True)
                 return None, None, None, None
 
@@ -159,7 +159,7 @@ class GamePlay(commands.Cog):
     async def _select_wrestlers(self, interaction: discord.Interaction, challenger: Union[discord.User, discord.Member], opponent: Union[discord.User, discord.Member], challenger_data: dict, opponent_data: dict):
         """Handles the card selection process for both players."""
         final_opponent = opponent
-        challenger_team = challenger_data.get("selected_cards", [])
+        challenger_team = challenger_data.get("selected_cards", []) if isinstance(challenger_data, dict) else []
         challenger_select_view = CardSelectView(challenger_team, str(challenger.id)) # This view is sent via DM in the original code
         try:
             challenger_msg = await challenger.send(f"Select your wrestler for the battle against {opponent.display_name}:", view=challenger_select_view)
@@ -180,7 +180,7 @@ class GamePlay(commands.Cog):
             return None, None
 
         # Opponent selection
-        opponent_team = opponent_data.get("selected_cards", [])
+        opponent_team = opponent_data.get("selected_cards", []) if isinstance(opponent_data, dict) else []
         opponent_select_view = CardSelectView(opponent_team, str(opponent.id)) # This view is sent via DM
         try:
             opponent_msg = await opponent.send(f"Select your wrestler for the battle against {challenger.display_name}:", view=opponent_select_view)
@@ -234,6 +234,12 @@ class GamePlay(commands.Cog):
                 
                 assert challenger_data is not None
                 assert opponent_data is not None
+
+                # Add type checks to satisfy Pylance and ensure data integrity
+                if not isinstance(challenger_data, dict) or not isinstance(opponent_data, dict):
+                    logger.error("Battle setup failed: user_data is not a dictionary.")
+                    await interaction.followup.send("An error occurred while fetching player data. Please try again.", ephemeral=True)
+                    return
 
                 # Step 2: Handle wrestler selection for both players
                 challenger_card, opponent_card = await self._select_wrestlers(interaction, challenger, final_opponent, challenger_data, opponent_data)
@@ -415,9 +421,9 @@ class GamePlay(commands.Cog):
 
                 # Get updated winner data for streak display
                 winner_data = await GameplayDatabaseService.get_user_data(str(winner.id))
-                if winner_data:
+                if isinstance(winner_data, dict):
                     # If winner, streak would have been incremented. If they lost before, it was 0.
-                    winner_streak = winner_data.get("battle_streak", 0) + 1 if is_challenger_winner == (winner.id == int(challenger_id)) else 1
+                    winner_streak = winner_data.get("battle_streak", 0)
                 else:
                     winner_streak = 1
 
@@ -527,11 +533,11 @@ class GamePlay(commands.Cog):
                 await interaction.response.send_message("You don't have an account yet!", ephemeral=True)
                 return
             
-            battles_won = user_data.get("battles_won", 0)
-            battles_lost = user_data.get("battles_lost", 0)
-            battle_streak = user_data.get("battle_streak", 0)
+            battles_won = user_data.get("battles_won", 0) if isinstance(user_data, dict) else 0
+            battles_lost = user_data.get("battles_lost", 0) if isinstance(user_data, dict) else 0
+            battle_streak = user_data.get("battle_streak", 0) if isinstance(user_data, dict) else 0
             total_battles = battles_won + battles_lost
-            balance = user_data.get("balance", 0)
+            balance = user_data.get("balance", 0) if isinstance(user_data, dict) else 0
             win_rate = (battles_won / total_battles * 100) if total_battles > 0 else 0
             
             embed = discord.Embed(
@@ -683,7 +689,7 @@ class GamePlay(commands.Cog):
                     await interaction.followup.send(f"{player.display_name} doesn't have an account yet!")
                     return
                 
-                player_team = player_data.get("selected_cards", [])
+                player_team = player_data.get("selected_cards", []) if isinstance(player_data, dict) else []
                 if not player_team:
                     await interaction.followup.send(f"{player.display_name} hasn't set up their team yet! Use `/select` first.")
                     return

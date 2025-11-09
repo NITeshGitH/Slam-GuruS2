@@ -5,7 +5,7 @@ import asyncio
 import random
 import logging
 from typing import Dict, List, Optional, Union
-from config import users_collection
+from db import db
 from utilss.checks import check_maintenance
 
 # --- Configuration ---
@@ -51,7 +51,7 @@ class AtlasDatabaseService:
     async def award_coins(user_id: int, amount: int):
         """Awards coins to a user for winning."""
         try:
-            await users_collection.update_one(
+            await db.users.update_one(
                 {"user_id": str(user_id)},
                 {"$inc": {"balance": amount}},
                 upsert=True
@@ -382,14 +382,14 @@ class Atlas(commands.Cog):
     async def stats(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         target_user = user or interaction.user
 
-        user_data = await users_collection.find_one({"user_id": str(target_user.id)})
+        user_data = await db.users.find_one({"user_id": str(target_user.id)})
         if not user_data:
             message = f"{target_user.display_name} doesn't have an account yet." if user else "You don't have an account yet."
             await interaction.response.send_message(message, ephemeral=True)
             return
         
         # Check for atlas-related activity data
-        activity = user_data.get("activity", {})
+        activity = user_data.get("activity", {}) if isinstance(user_data, dict) else {}
         atlas_games_played = activity.get("atlas_games", 0)
         atlas_wins = activity.get("atlas_wins", 0)
         

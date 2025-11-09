@@ -6,7 +6,7 @@ import logging
 import time
 import psutil
 import os
-from config import cards_collection
+from db import db
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ class Ping(commands.Cog):
             memory_usage = psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024)  # in MB
             server_count = len(self.bot.guilds)
             user_count = sum(guild.member_count or 0 for guild in self.bot.guilds)
-            card_count = await cards_collection.count_documents({})
+            card_count = await db.cards.count_documents({}) # type: ignore
 
             bot_name = self.bot.user.name if self.bot.user else "Bot"
             # Create embed with dynamic styling

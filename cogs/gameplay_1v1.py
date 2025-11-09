@@ -5,7 +5,7 @@ from functools import wraps
 import logging
 import traceback
 from typing import Optional
-from config import users_collection
+from db import db
 from .gameplay_utils import (
     CommentaryEngine, Fighter, Team, Match, MoveSelectView, StrategySelectView, ChainMoveSelectView, get_chain_probability,
     STYLE_EMOJIS, TYPE_EMOJIS, STYLE_ADVANTAGE, INACTIVITY_PENALTY, is_high_risk_move, STRATEGIES
@@ -37,8 +37,8 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class GameplayDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
-        return await users_collection.find_one({"user_id": str(user_id)})
+    async def get_user_data(user_id): # type: ignore
+        return await db.users.find_one({"user_id": str(user_id)})
 
     @staticmethod
     @with_database_retry()
@@ -60,14 +60,14 @@ class GameplayDatabaseService:
                 },
                 "$set": {"battle_streak": 0}
             }
-        await users_collection.update_one(
+        await db.users.update_one(
             {"user_id": str(user_id)}, update_query, upsert=True
         )
 
     @staticmethod
     @with_database_retry()
     async def apply_inactivity_penalty(user_id, penalty_amount: int):
-        await users_collection.update_one(
+        await db.users.update_one(
             {"user_id": str(user_id)},
             {"$inc": {"balance": -abs(penalty_amount)}}
         )

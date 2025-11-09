@@ -1,12 +1,15 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-from config import users_collection, active_sell_transactions, cards_collection, check_rate_limit
+from db import db
+from config import active_sell_transactions, check_rate_limit
 from views.sell_view import SellCardView, MultipleCardSellView
 import logging
 import traceback
 import asyncio
 from functools import wraps
+from typing import cast
+from motor.motor_asyncio import AsyncIOMotorCursor
 from datetime import datetime, timedelta
 
 # Set up logging with proper format
@@ -39,15 +42,16 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class SellDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
 
     @staticmethod
     @with_database_retry()
-    async def fetch_all_cards():
+    async def fetch_all_cards(): # type: ignore
         """Fetch all cards from the database"""
-        return await cards_collection.find().to_list(length=None)
+        cursor = cast(AsyncIOMotorCursor, await db.cards.find())
+        return await cursor.to_list(length=None)
 
 class Sell(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -103,7 +107,7 @@ class Sell(commands.Cog):
 
             user_data = await SellDatabaseService.get_user_data(user_id)
 
-            if not user_data:
+            if not isinstance(user_data, dict):
                 await interaction.followup.send(
                     "You don't have an account. Please use the `/reset` command to create one.",
                     ephemeral=True
@@ -111,7 +115,7 @@ class Sell(commands.Cog):
                 logger.info(f"User {user_id} attempted to sell without an account")
                 return
 
-            if "cards" not in user_data or not user_data["cards"]:
+            if not user_data.get("cards"):
                 await interaction.followup.send(
                     "You don't have any cards to sell!",
                     ephemeral=True
@@ -120,7 +124,6 @@ class Sell(commands.Cog):
                 return
 
             active_sell_transactions.add(user_id)
-
             try:
                 matching_cards = [
                     card for card in user_data["cards"]
@@ -128,7 +131,7 @@ class Sell(commands.Cog):
                 ]
 
                 if not matching_cards:
-                    active_sell_transactions.remove(user_id)
+                    if user_id in active_sell_transactions: active_sell_transactions.remove(user_id)
                     await interaction.followup.send(
                         f"You don't have a card with the name '{player}'!",
                         ephemeral=True
@@ -175,8 +178,7 @@ class Sell(commands.Cog):
                     logger.info(f"User {user_id} initiated selection between {len(matching_cards)} '{player}' cards")
 
             finally:
-                if user_id in active_sell_transactions and not (view.is_finished() if 'view' in locals() else False):
-                     active_sell_transactions.remove(user_id)
+                pass # The view timeout or completion will handle removing the transaction
 
         except Exception as e:
             logger.error(f"Error in sell command: {e}")

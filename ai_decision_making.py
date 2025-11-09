@@ -1,5 +1,5 @@
 import random
-from .gameplay_utils import Fighter
+from cogs.gameplay_utils import Fighter
 
 class SmartPVEAI:
     def __init__(self, fighter: Fighter):

@@ -1,11 +1,14 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-from config import users_collection, check_rate_limit
+from db import db
+from config import check_rate_limit
 import logging
 import traceback
 import asyncio
 from functools import wraps
+from typing import cast, Any
+from motor.motor_asyncio import AsyncIOMotorCursor, AsyncIOMotorLatentCommandCursor
 from datetime import datetime
 
 from cogs.ring import get_league_info
@@ -39,27 +42,27 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class LeaderboardDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
     
     @staticmethod
     @with_database_retry()
-    async def get_top_users(limit=10):
+    async def get_top_users(limit=10): # type: ignore
         """Get top users by balance directly from database"""
-        cursor = users_collection.find(
+        cursor = cast(AsyncIOMotorCursor, await db.users.find(
             {},
             {"user_id": 1, "balance": 1}
-        ).sort("balance", -1).limit(limit)
+        )).sort("balance", -1).limit(limit)
         
         return await cursor.to_list(length=limit)
     
     @staticmethod
     @with_database_retry()
-    async def get_user_rank(user_id):
+    async def get_user_rank(user_id): # type: ignore
         """Get user rank and balance efficiently"""
         # First get the user's balance
-        user_data = await users_collection.find_one(
+        user_data = await db.users.find_one(
             {"user_id": user_id},
             {"balance": 1}
         )
@@ -67,40 +70,40 @@ class LeaderboardDatabaseService:
         if not user_data:
             return None, 0
             
-        user_balance = user_data.get("balance", 0)
+        user_balance = user_data.get("balance", 0) if isinstance(user_data, dict) else 0
         
         # Then count how many users have higher balance
-        higher_count = await users_collection.count_documents(
+        higher_count: Any = await db.users.count_documents(
             {"balance": {"$gt": user_balance}}
         )
         
         # User's rank is higher_count + 1
-        return higher_count + 1, user_balance
+        return int(higher_count) + 1, user_balance
     
     @staticmethod
     @with_database_retry()
-    async def get_top_users_by_streak(limit=10):
+    async def get_top_users_by_streak(limit=10): # type: ignore
         """Get top users by battle_streak directly from database"""
-        cursor = users_collection.find(
+        cursor = cast(AsyncIOMotorCursor, await db.users.find(
             {},
             {"user_id": 1, "battle_streak": 1}
-        ).sort("battle_streak", -1).limit(limit)
+        )).sort("battle_streak", -1).limit(limit)
         
         return await cursor.to_list(length=limit)
 
     @staticmethod
     @with_database_retry()
-    async def get_top_users_by_atlas_wins(limit=10):
+    async def get_top_users_by_atlas_wins(limit=10): # type: ignore
         """Get top users by Atlas wins directly from the database."""
-        cursor = users_collection.find(
+        cursor = cast(AsyncIOMotorCursor, await db.users.find(
             {"activity.atlas_wins": {"$exists": True, "$gt": 0}},
             {"user_id": 1, "activity.atlas_wins": 1}
-        ).sort("activity.atlas_wins", -1).limit(limit)
+        )).sort("activity.atlas_wins", -1).limit(limit)
         return await cursor.to_list(length=limit)
 
     @staticmethod
     @with_database_retry()
-    async def get_top_users_by_team_value(limit=10):
+    async def get_top_users_by_team_value(limit=10): # type: ignore
         """Get top users by team value using an aggregation pipeline"""
         pipeline = [
             {"$project": {
@@ -110,35 +113,36 @@ class LeaderboardDatabaseService:
             {"$sort": {"team_value": -1}},
             {"$limit": limit}
         ]
-        cursor = users_collection.aggregate(pipeline)
+        cursor = cast(AsyncIOMotorLatentCommandCursor, await db.users.aggregate(pipeline))
         return await cursor.to_list(length=limit)
 
     @staticmethod
     @with_database_retry()
-    async def get_top_users_by_trophies(limit=10):
+    async def get_top_users_by_trophies(limit=10): # type: ignore
         """Get top users by trophies directly from the database."""
-        cursor = users_collection.find(
+        cursor = cast(AsyncIOMotorCursor, await db.users.find(
             {"trophies": {"$exists": True, "$gt": 0}},
             {"user_id": 1, "trophies": 1}
-        ).sort("trophies", -1).limit(limit)
+        )).sort("trophies", -1).limit(limit)
         return await cursor.to_list(length=limit)
 
     @staticmethod
     @with_database_retry()
-    async def get_total_users():
+    async def get_total_users(): # type: ignore
         """Get total count of users"""
-        return await users_collection.count_documents({})
+        return await db.users.count_documents({})
 
     @staticmethod
     @with_database_retry()
-    async def get_user_rank_by_team_value(user_id):
+    async def get_user_rank_by_team_value(user_id): # type: ignore
         """Helper to get user rank and team value efficiently."""
         # Get user's team value
         pipeline = [
             {"$match": {"user_id": user_id}},
             {"$project": {"team_value": {"$ifNull": [{"$sum": "$selected_cards.sale_value"}, 0]}}}
         ]
-        result = await users_collection.aggregate(pipeline).to_list(length=1)
+        cursor = cast(AsyncIOMotorLatentCommandCursor, await db.users.aggregate(pipeline))
+        result = await cursor.to_list(length=1)
         if not result:
             return None, 0
         
@@ -150,41 +154,42 @@ class LeaderboardDatabaseService:
             {"$match": {"team_value": {"$gt": user_team_value}}},
             {"$count": "count"}
         ]
-        count_result = await users_collection.aggregate(higher_count_pipeline).to_list(length=1)
+        count_cursor = cast(AsyncIOMotorLatentCommandCursor, await db.users.aggregate(higher_count_pipeline))
+        count_result = await count_cursor.to_list(length=1)
         higher_count = count_result[0]['count'] if count_result else 0
 
         return higher_count + 1, user_team_value
 
     @staticmethod
     @with_database_retry()
-    async def get_user_rank_by_atlas_wins(user_id):
+    async def get_user_rank_by_atlas_wins(user_id): # type: ignore
         """Get user rank and Atlas wins efficiently."""
-        user_data = await users_collection.find_one(
+        user_data = await db.users.find_one(
             {"user_id": user_id},
             {"activity.atlas_wins": 1}
         )
-        if not user_data or "activity" not in user_data:
+        if not user_data or not isinstance(user_data, dict) or "activity" not in user_data:
             return None, 0
             
-        user_atlas_wins = user_data.get("activity", {}).get("atlas_wins", 0)
+        user_atlas_wins = user_data.get("activity", {}).get("atlas_wins", 0) if isinstance(user_data, dict) else 0
         
-        higher_count = await users_collection.count_documents({"activity.atlas_wins": {"$gt": user_atlas_wins}})
+        higher_count: Any = await db.users.count_documents({"activity.atlas_wins": {"$gt": user_atlas_wins}})
         
-        return higher_count + 1, user_atlas_wins
+        return int(higher_count) + 1, user_atlas_wins
 
     @staticmethod
     @with_database_retry()
-    async def get_user_rank_by_trophies(user_id):
+    async def get_user_rank_by_trophies(user_id): # type: ignore
         """Get user rank and trophies efficiently."""
-        user_data = await users_collection.find_one(
+        user_data = await db.users.find_one(
             {"user_id": user_id},
             {"trophies": 1}
         )
         if not user_data:
             return None, 0
-        user_trophies = user_data.get("trophies", 0)
-        higher_count = await users_collection.count_documents({"trophies": {"$gt": user_trophies}})
-        return higher_count + 1, user_trophies
+        user_trophies = user_data.get("trophies", 0) if isinstance(user_data, dict) else 0
+        higher_count: Any = await db.users.count_documents({"trophies": {"$gt": user_trophies}})
+        return int(higher_count) + 1, user_trophies
 
 class Leaderboard(commands.Cog):
     # Define the command group as a class attribute
@@ -472,12 +477,12 @@ class Leaderboard(commands.Cog):
 
     async def get_user_rank_by_streak(self, user_id):
         """Helper to get user rank and streak."""
-        user_data = await users_collection.find_one({"user_id": user_id}, {"battle_streak": 1})
+        user_data = await db.users.find_one({"user_id": user_id}, {"battle_streak": 1})
         if not user_data:
             return None, 0
-        user_streak = user_data.get("battle_streak", 0)
-        higher_count = await users_collection.count_documents({"battle_streak": {"$gt": user_streak}})
-        return higher_count + 1, user_streak
+        user_streak = user_data.get("battle_streak", 0) if isinstance(user_data, dict) else 0
+        higher_count: Any = await db.users.count_documents({"battle_streak": {"$gt": user_streak}})
+        return int(higher_count) + 1, user_streak
 
     @leaderboard_group.command(name="team", description="Show the team value leaderboard")
     async def team(self, interaction: discord.Interaction):

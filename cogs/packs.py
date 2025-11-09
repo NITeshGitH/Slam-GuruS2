@@ -4,14 +4,14 @@ import random
 import traceback
 from datetime import datetime, timedelta
 from functools import wraps
-from typing import Any, Dict, List, Optional
-
+from typing import Any, Dict, List, Optional, cast
+from pymongo.results import UpdateResult
 import discord
+from motor.motor_asyncio import AsyncIOMotorCursor
+from db import db
 from config import (
-    cards_collection,
     check_rate_limit,
     MAX_DROPDOWN_OPTIONS,
-    users_collection,
 )
 from discord import app_commands
 from discord.ext import commands
@@ -61,17 +61,18 @@ def get_drop_rate(ovr):
 class PackDatabaseService:
     @staticmethod
     async def get_user_data(user_id: str):
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
 
     @staticmethod
     async def fetch_all_cards():
-        return await cards_collection.find().to_list(length=None)
+        cursor = cast(AsyncIOMotorCursor, await db.cards.find())
+        return await cursor.to_list(length=None)
 
     @staticmethod
     async def process_pack_purchase(user_id: str, cards_to_add: List[Dict[str, Any]], cost: int):
         try:
-            user_data = await users_collection.find_one({"user_id": user_id})
-            existing_cards = user_data.get("cards", []) if user_data else []
+            user_data = await db.users.find_one({"user_id": user_id})
+            existing_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
             
             next_id = max([c.get("_id", 0) for c in existing_cards]) + 1 if existing_cards else 0
             
@@ -84,7 +85,7 @@ class PackDatabaseService:
             for i, card in enumerate(sorted_cards):
                 card['_id'] = i
 
-            result = await users_collection.update_one(
+            result = await db.users.update_one(
                 {"user_id": user_id},
                 {
                     "$set": {
@@ -97,7 +98,7 @@ class PackDatabaseService:
             )
             
             await synchronize_selected_cards(user_id, sorted_cards)
-            return result.modified_count > 0
+            return isinstance(result, UpdateResult) and result.modified_count > 0
         except Exception as e:
             logger.error(f"Error processing pack purchase for {user_id}: {e}")
             return False
@@ -235,12 +236,12 @@ class Packs(commands.Cog):
             await interaction.followup.send("You don't have an account. Use `/reset` to create one.", ephemeral=True)
             return
 
-        user_xp = user_data.get("xp_star", 0)
+        user_xp = user_data.get("xp_star", 0) if isinstance(user_data, dict) else 0
         if user_xp < PACK_COST_XP:
             await interaction.followup.send(f"You don't have enough XP Stars! You need **{PACK_COST_XP}** <:xpstar:1345629215088836669> but you only have **{user_xp}**.", ephemeral=True)
             return
 
-        user_cards = user_data.get("cards", [])
+        user_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
         if len(user_cards) + CARDS_IN_PACK > MAX_DROPDOWN_OPTIONS:
             await interaction.followup.send(
                 f"Your inventory is too full to open a pack! You have {len(user_cards)} cards, and a pack adds {CARDS_IN_PACK}. This would exceed the display limit of {MAX_DROPDOWN_OPTIONS}. Please sell some cards first.",

@@ -7,9 +7,12 @@ import traceback
 import asyncio
 import random
 from functools import wraps
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, cast
+from motor.motor_asyncio import AsyncIOMotorCursor
+from pymongo.results import UpdateResult
 from discord.ui import Button, View, Select
-from config import users_collection, check_rate_limit, cards_collection, CARD_INVENTORY_LIMIT
+from db import db
+from config import check_rate_limit, CARD_INVENTORY_LIMIT
 from utils import synchronize_selected_cards
 from utilss.history import log_claim_action
 from utilss.checks import check_maintenance
@@ -43,63 +46,63 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
         return wrapper
     return decorator
 
-from .bot_grace_utils import get_restart_time
+from bot_grace_utils import get_restart_time
 
 
 # Database service class
 class DailyDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
     
     @staticmethod
     @with_database_retry()
-    async def update_user_rewards(user_id, xp_star, wcoins):
+    async def update_user_rewards(user_id, xp_star, wcoins): # type: ignore
         """Update user rewards with retry mechanism"""
-        return await users_collection.update_one(
+        return await db.users.update_one(
             {"user_id": user_id},
             {"$inc": {"xp_star": xp_star, "balance": wcoins}}
         )
     
     @staticmethod
     @with_database_retry()
-    async def update_user_balance(user_id, amount):
+    async def update_user_balance(user_id, amount): # type: ignore
         """Update user's balance"""
-        result = await users_collection.update_one(
+        result = await db.users.update_one(
             {"user_id": user_id},
             {"$inc": {"balance": amount}},
             upsert=True
         )
-        return result.modified_count > 0
+        return isinstance(result, UpdateResult) and result.modified_count > 0
     
     @staticmethod
     @with_database_retry()
-    async def update_daily_cooldown(user_id, next_daily_time, streak):
+    async def update_daily_cooldown(user_id, next_daily_time, streak): # type: ignore
         """Update user's next daily time and streak"""
-        return await users_collection.update_one(
+        return await db.users.update_one(
             {"user_id": user_id},
             {"$set": {"next_daily_time": next_daily_time, "daily_streak": streak}}
         )
     
     @staticmethod
     @with_database_retry()
-    async def fetch_cards_by_ovr_range(min_ovr, max_ovr):
+    async def fetch_cards_by_ovr_range(min_ovr, max_ovr): # type: ignore
         """Fetch cards within the specified OVR range"""
-        cursor = cards_collection.find({
+        cursor = cast(AsyncIOMotorCursor, await db.cards.find({
             "ovr": {"$gte": min_ovr, "$lte": max_ovr}
-        })
+        }))
         return await cursor.to_list(length=None)
     
     @staticmethod
     @with_database_retry()
-    async def add_card_to_user(user_id, card_data):
+    async def add_card_to_user(user_id, card_data): # type: ignore
         """Add a card to user's collection and sort by OVR"""
         try:
             # First get the current cards
-            user_data = await users_collection.find_one({"user_id": user_id})
-            existing_cards = user_data.get("cards", []) if user_data else []
+            user_data = await db.users.find_one({"user_id": user_id})
+            existing_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
             
             # Add new card and sort all cards by OVR in descending order
             existing_cards.append(card_data)
@@ -110,7 +113,7 @@ class DailyDatabaseService:
                 card['_id'] = i
             
             # Update with sorted cards
-            result = await users_collection.update_one(
+            result = await db.users.update_one(
                 {"user_id": user_id},
                 {
                     "$set": {"cards": sorted_cards, "total_cards": len(sorted_cards)}
@@ -121,7 +124,7 @@ class DailyDatabaseService:
             # Synchronize selected_cards with the updated card IDs
             await synchronize_selected_cards(user_id, sorted_cards)
             
-            return result.modified_count > 0
+            return isinstance(result, UpdateResult) and result.modified_count > 0
         except Exception as e:
             logger.error(f"Error in add_card_to_user: {e}")
             logger.error(traceback.format_exc())
@@ -319,7 +322,7 @@ class StreakBonusView(View):
                 )
                 logger.error(f"Could not find user data for {user_id} in replace_callback.")
                 return
-            user_cards = user_data.get("cards", [])
+            user_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
             replaced_card = next((card for card in user_cards if int(card.get("_id", -1)) == card_id_to_replace), None)
             
             if not replaced_card:
@@ -332,12 +335,12 @@ class StreakBonusView(View):
             replaced_player_name = replaced_card["player_name"]
             
             # Remove the old card
-            result = await users_collection.update_one(
+            result = await db.users.update_one(
                 {"user_id": user_id},
                 {"$pull": {"cards": {"_id": card_id_to_replace}}}
             )
             
-            if not result.modified_count:
+            if not (isinstance(result, UpdateResult) and result.modified_count > 0):
                 await interaction.response.send_message(
                     "Failed to remove the selected card. Please try again.",
                     ephemeral=True
@@ -464,8 +467,8 @@ class Daily(commands.Cog):
                 return
             
             # Check if user can claim daily rewards
-            next_daily_time = user_data.get("next_daily_time", None)
-            current_streak = user_data.get("daily_streak", 0)
+            next_daily_time = user_data.get("next_daily_time") if isinstance(user_data, dict) else None
+            current_streak = user_data.get("daily_streak", 0) if isinstance(user_data, dict) else 0
             
             if next_daily_time:
                 next_daily_dt = datetime.fromisoformat(next_daily_time)
@@ -555,10 +558,12 @@ class Daily(commands.Cog):
                               f"**XP**: +{DAILY_REWARD_XP} <:xpstar:1345629215088836669>",
                         inline=True
                     )
+                    balance = updated_user.get('balance', 0) if isinstance(updated_user, dict) else 0
+                    xp = updated_user.get('xp_star', 0) if isinstance(updated_user, dict) else 0
                     daily_embed.add_field(
                         name="`💰 New Totals`",
-                        value=f"**Coins**: {updated_user['balance']:,}\n"
-                              f"**XP**: {updated_user['xp_star']:,}",
+                        value=f"**Coins**: {balance:,}\n"
+                              f"**XP**: {xp:,}",
                         inline=True
                     )
                     daily_embed.set_footer(text=f"Get an 82+ OVR card for every 7 day streak | Next daily in 24h")
@@ -576,7 +581,7 @@ class Daily(commands.Cog):
                         card_embed.set_image(url=selected_card['card_image_url'])
                     
                     # Get current user cards for inventory check
-                    user_cards = updated_user.get("cards", [])
+                    user_cards = updated_user.get("cards", []) if isinstance(updated_user, dict) else []
                     
                     # Create streak bonus view with user cards
                     streak_view = StreakBonusView(selected_card, interaction, user_cards)
@@ -613,8 +618,10 @@ class Daily(commands.Cog):
                         description=f"You have claimed your daily rewards. **{streak_message}**\n\n`🎁 STREAK BONUS! 🎁`\nYou've reached a 7-day streak, but there was an issue with your card reward. Please contact an administrator.",
                         color=discord.Color.green()
                     )
-                    daily_embed.add_field(name="Rewards Gained", value=f"**Coins**: +{DAILY_REWARD_COINS:,}\n**XP**: +{DAILY_REWARD_XP}", inline=True)
-                    daily_embed.add_field(name="New Totals", value=f"**Coins**: {updated_user['balance']:,}\n**XP**: {updated_user['xp_star']:,}", inline=True)
+                    daily_embed.add_field(name="`🎁 Rewards Gained`", value=f"**Coins**: +{DAILY_REWARD_COINS:,}\n**XP**: +{DAILY_REWARD_XP}", inline=True)
+                    balance = updated_user.get('balance', 0) if isinstance(updated_user, dict) else 0
+                    xp = updated_user.get('xp_star', 0) if isinstance(updated_user, dict) else 0
+                    daily_embed.add_field(name="`💰 New Totals`", value=f"**Coins**: {balance:,}\n**XP**: {xp:,}", inline=True)
                     daily_embed.set_footer(text=f"Get an 82+ OVR card for every 7 day streak | Next daily in 24h")
                     await interaction.followup.send(embed=daily_embed)
                     logger.error(f"Failed to select streak bonus card for user {user_id}")
@@ -631,10 +638,12 @@ class Daily(commands.Cog):
                           f"**XP**: +{DAILY_REWARD_XP} <:xpstar:1345629215088836669>",
                     inline=True
                 )
+                balance = updated_user.get('balance', 0) if isinstance(updated_user, dict) else 0
+                xp = updated_user.get('xp_star', 0) if isinstance(updated_user, dict) else 0
                 daily_embed.add_field(
                     name="`💰 New Totals`",
-                    value=f"**Coins**: {updated_user['balance']:,}\n"
-                          f"**XP**: {updated_user['xp_star']:,}",
+                    value=f"**Coins**: {balance:,}\n"
+                          f"**XP**: {xp:,}",
                     inline=True
                 )
                 daily_embed.set_footer(text=f"Get an 82+ OVR card for every 7 day streak | Next daily in 24h")

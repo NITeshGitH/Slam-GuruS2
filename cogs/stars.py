@@ -2,7 +2,8 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 from operator import itemgetter
-from config import users_collection, check_rate_limit
+from db import db
+from config import check_rate_limit
 from discord.ui import Button, View
 import logging
 import traceback
@@ -58,9 +59,9 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class StarsDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
 
 class CardPaginationView(View):
     def __init__(self, cards, user_id, timeout=PAGINATION_TIMEOUT):
@@ -267,7 +268,7 @@ class Stars(commands.Cog):
                 logger.info(f"User {user_id} attempted to view stars without an account")
                 return
             
-            if "cards" not in user_data or not user_data["cards"]:
+            if not isinstance(user_data, dict) or not user_data.get("cards"):
                 await interaction.followup.send(
                     "You don't have any cards in your collection!",
                     ephemeral=True
@@ -277,12 +278,12 @@ class Stars(commands.Cog):
             
             try:
                 # Sort cards by power in descending order
-                sorted_cards = sorted(user_data["cards"], key=lambda x: (-x.get("ovr", 0), x.get("player_name", "").lower()))
+                sorted_cards = sorted(user_data.get("cards", []), key=lambda x: (-x.get("ovr", 0), x.get("player_name", "").lower())) if isinstance(user_data, dict) else []
 
                 for i, card in enumerate(sorted_cards):
                     card['_id'] = i
 
-                await users_collection.update_one(
+                await db.users.update_one(
                     {"user_id": user_id},
                     {"$set": {"cards": sorted_cards}},
                     upsert=True

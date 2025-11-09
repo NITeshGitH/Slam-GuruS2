@@ -1,6 +1,6 @@
 import logging
 import traceback
-from config import users_collection
+from db import db
 
 logger = logging.getLogger(__name__)
 
@@ -8,11 +8,11 @@ async def synchronize_selected_cards(user_id, sorted_cards):
     """Synchronize selected_cards IDs with the main cards array after sorting"""
     try:
         # Get user data to access selected cards
-        user_data = await users_collection.find_one({"user_id": user_id})
-        if not user_data or "selected_cards" not in user_data or not user_data["selected_cards"]:
+        user_data = await db.users.find_one({"user_id": user_id})
+        if not isinstance(user_data, dict) or "selected_cards" not in user_data or not user_data["selected_cards"]:
             return  # No selected cards to update
             
-        selected_cards = user_data["selected_cards"]
+        selected_cards = user_data.get("selected_cards", [])
         updated_selected = []
         
         # Create a lookup dictionary for the new _id values using comprehensive attribute matching
@@ -65,7 +65,7 @@ async def synchronize_selected_cards(user_id, sorted_cards):
         
         # Update the selected_cards in database
         if updated_selected:
-            await users_collection.update_one(
+            await db.users.update_one(
                 {"user_id": user_id},
                 {"$set": {"selected_cards": updated_selected}}
             )

@@ -5,8 +5,11 @@ from utilss.checks import check_maintenance
 import logging
 import traceback
 import asyncio
+from typing import cast
+from motor.motor_asyncio import AsyncIOMotorCursor
 from functools import wraps
-from config import users_collection, active_buy_transactions, cards_collection, check_rate_limit
+from db import db
+from config import active_buy_transactions, check_rate_limit
 from views.buy_view import BuyCardView, MultipleCardBuyView
 
 # Set up logging with proper format
@@ -39,16 +42,17 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
 class BuyDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id):
+    async def get_user_data(user_id): # type: ignore
         """Get user data with retry mechanism"""
-        return await users_collection.find_one({"user_id": user_id})
+        return await db.users.find_one({"user_id": user_id})
     
     @staticmethod
     @with_database_retry()
-    async def fetch_all_cards():
+    async def fetch_all_cards(): # type: ignore
         """Fetch all cards with retry mechanism"""
         try:
-            cards = await cards_collection.find().to_list(length=None)
+            cursor = cast(AsyncIOMotorCursor, await db.cards.find())
+            cards = await cursor.to_list(length=None)
             return cards
         except Exception as e:
             logger.error(f"Error fetching cards from MongoDB: {e}")
@@ -157,7 +161,7 @@ class Buy(commands.Cog):
                     return
                 
                 # Get user's current cards
-                user_cards = user_data.get("cards", [])
+                user_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
                 
                 if len(matching_cards) == 1:
                     await self.handle_single_card_purchase(interaction, matching_cards[0], user_cards, user_data, user_id)
@@ -207,8 +211,7 @@ class Buy(commands.Cog):
                     card["card_type"] == selected_card["card_type"]):
                     already_owns = True
                     break
-            
-            user_balance = user_data.get("balance", 0)
+            user_balance = user_data.get("balance", 0) if isinstance(user_data, dict) else 0
             insufficient_balance = user_balance < selected_card["value"]
             
             embed = discord.Embed(
@@ -237,7 +240,7 @@ class Buy(commands.Cog):
                     active_buy_transactions.remove(user_id)
                 logger.info(f"User {user_id} has insufficient balance for card: {selected_card['player_name']} ({selected_card['card_type']})")
             else:
-                view = BuyCardView(selected_card, user_data.get("balance", 0), user_id)
+                view = BuyCardView(selected_card, user_balance, user_id)
                 logger.info(f"Presenting buy option to user {user_id} for card: {selected_card['player_name']} ({selected_card['card_type']})")
             
             message = await interaction.followup.send(embed=embed, view=view)
