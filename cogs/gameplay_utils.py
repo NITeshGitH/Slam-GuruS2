@@ -827,8 +827,8 @@ class OpenChallengeView(View):
         self.accepted_by_user = interaction.user
         
         try:
-            from config import users_collection
-            self.opponent_data = await users_collection.find_one({"user_id": str(interaction.user.id)})
+            from db import db
+            self.opponent_data = await db.users.find_one({"user_id": str(interaction.user.id)})
         except Exception as e:
             logger.error(f"Failed to fetch opponent data: {e}")
             self.opponent_data = None

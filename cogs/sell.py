@@ -16,10 +16,9 @@ from datetime import datetime, timedelta
 logger = logging.getLogger(__name__)
 
 # Constants
-COMMAND_COOLDOWN = 5  # seconds between sell commands
-CACHE_DURATION_HOURS = 1  # hours to cache card data
+COMMAND_COOLDOWN = 5
+CACHE_DURATION_HOURS = 1
 
-# Decorator for database operation retries
 def with_database_retry(max_retries=3, retry_delay=1.0):
     def decorator(func):
         @wraps(func)

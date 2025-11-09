@@ -1,5 +1,5 @@
 from datetime import datetime
-from config import users_collection
+from db import db
 
 async def log_claim_action(user_id: str, claim_details: str):
     
@@ -7,7 +7,7 @@ async def log_claim_action(user_id: str, claim_details: str):
         "timestamp": datetime.now(),
         "details": claim_details
     }
-    await users_collection.update_one(
+    await db.users.update_one(
         {"user_id": user_id},
         {
             "$push": {
@@ -27,7 +27,7 @@ async def log_battle_result(user_id: str, opponent_name: str, result: str):
         "opponent": opponent_name,
         "result": result
     }
-    await users_collection.update_one(
+    await db.users.update_one(
         {"user_id": user_id},
         {
             "$push": {

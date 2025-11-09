@@ -13,11 +13,8 @@ from utilss.history import log_claim_action
 
 # --- Configuration ---
 logger = logging.getLogger(__name__)
-TRIVIA_TIMEOUT_SECONDS = 20  # Time until the question expires
-REWARD_COINS = 500  # Base coins for a correct answer
-
-
-# --- Database Service ---
+TRIVIA_TIMEOUT_SECONDS = 20
+REWARD_COINS = 100
 class TriviaDatabaseService:
     @staticmethod
     async def award_coins(user_id: int) -> Optional[int]:
