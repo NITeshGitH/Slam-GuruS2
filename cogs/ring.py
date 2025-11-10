@@ -446,7 +446,6 @@ class Ring(commands.Cog):
                 if isinstance(user_data, dict) and new_league_info['name'] not in user_data.get("leagues_unlocked", []):
                     milestone_reward = 10000
                     promotion_message = f"Congratulations on your promotion to **{new_league_info['name']}**!"
-            # --- Database Update ---
             match_history_entry = {
                 "opponent_id": opponent_data["user_id"],
                 "opponent_name": opponent_data.get("username", "Unknown"),
@@ -457,7 +456,6 @@ class Ring(commands.Cog):
                 "timestamp": datetime.now(timezone.utc)
             }
 
-            # Merge final updates with the daily match counter update
             update_payload.setdefault("$set", {})["trophies"] = new_trophies
             update_payload["$push"] = {
                 "ring_history": {
@@ -470,13 +468,15 @@ class Ring(commands.Cog):
                 update_payload.setdefault("$inc", {})["balance"] = milestone_reward
                 update_payload["$addToSet"] = {"leagues_unlocked": new_league_info['name']}
 
+            next_ring_cooldown_time = datetime.now(timezone.utc) + timedelta(seconds=1800)
+            update_payload.setdefault("$set", {})["next_ring_time"] = next_ring_cooldown_time
+
             await db.users.update_one(
                 {"user_id": user_id},
                 update_payload,
                 upsert=True
             )
 
-            # --- Post-Match Embed ---
             result_embed = discord.Embed(
                 title=result_title,
                 description=result_desc,
@@ -485,21 +485,19 @@ class Ring(commands.Cog):
             footer_text = f"{interaction.user.display_name}"
             result_embed.set_footer(text=footer_text, icon_url=interaction.user.display_avatar.url)
             
-            # Clean single-line status display
             trophy_change_display = f"+{abs(trophy_change)}" if is_win else f"-{abs(trophy_change)}"
             current_status = f"`🏆 Trophies: {current_trophies} {trophy_change_display} -> {new_trophies} | League: {old_league_info['name']} -> {new_league_info['name']}`"
             
             result_embed.add_field(name="", value=current_status, inline=False)
             result_embed.set_thumbnail(url=new_league_info['icon_url'])
 
-            # Promotion/Demotion message
             if new_league_info['name'] != old_league_info['name']:
-                if promotion_message: # First time promotion
+                if promotion_message:
                     result_embed.add_field(name="🏆 Promotion Bonus!", value=f"You earned **{milestone_reward:,}** coins for reaching a new league!", inline=False)
                     result_embed.set_footer(text=promotion_message)
-                elif new_trophies > current_trophies: # Subsequent promotion
+                elif new_trophies > current_trophies:
                     result_embed.set_footer(text=f"Congratulations on your promotion to {new_league_info['name']}! {result_emoji}")
-                else: # Demotion
+                else:
                     result_embed.set_footer(text=f"You've been demoted to {new_league_info['name']}.")
 
             await interaction.followup.send(embed=result_embed)
@@ -509,11 +507,10 @@ class Ring(commands.Cog):
             if not interaction.response.is_done():
                 await interaction.followup.send("An unexpected error occurred while processing your match. Please try again later.", ephemeral=True)
             else:
-                # If we already sent a message, we can't send another, but we can try to edit.
                 try:
                     await interaction.edit_original_response(content="An unexpected error occurred. The match could not be completed.", embed=None, view=None)
                 except discord.HTTPException:
-                    pass # Can't do much if editing fails
+                    pass
 
     @ring.error
     async def on_ring_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
@@ -522,6 +519,12 @@ class Ring(commands.Cog):
             await interaction.response.send_message(
                 f"You're on cooldown! Your next ring match is available <t:{ready_time}:R>.",
                 ephemeral=True
+            )
+            next_ring_cooldown_dt = datetime.fromtimestamp(ready_time, tz=timezone.utc)
+            await db.users.update_one(
+                {"user_id": str(interaction.user.id)},
+                {"$set": {"next_ring_time": next_ring_cooldown_dt}},
+                upsert=True
             )
         else:
             logger.error(f"An unexpected error occurred in the /ring command for user {interaction.user.id}: {error}", exc_info=True)
