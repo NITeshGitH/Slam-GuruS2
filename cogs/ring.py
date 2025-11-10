@@ -353,7 +353,7 @@ class Ring(commands.Cog):
                 penalty_embed = discord.Embed(
                     title="`Match Terminated: Invalid Card`",
                     description=f"Your champion, **{user_card['player_name']}**, needs at least 3 moves trained to battle in the ring! Use `/train`.",
-                    color=discord.Color.dark_red()
+                    color=discord.Color.magenta()
                 )
                 penalty_embed.add_field(name="Penalty", value=f"You have lost **{penalty}** trophies for failing to field a valid competitor.")
                 penalty_embed.add_field(name="Trophy Update", value=f"Old: {current_trophies} 🏆\nNew: **{new_trophies}** 🏆")
@@ -455,13 +455,13 @@ class Ring(commands.Cog):
             new_league_info = get_league_info(new_trophies)
             
             if is_win:
-                result_title = "Match Result"
+                result_title = "`Match Result`"
                 result_color = discord.Color.green()
                 result_desc = f"Match complete, you defeated **{opponent_card['player_name']}** and earned **{abs(trophy_change)}** trophies."
                 result_emoji = "🎉"
             else:
-                result_title = "Match Result"
-                result_color = discord.Color.red()
+                result_title = "`Match Result`"
+                result_color = discord.Color.from_rgb(220, 20, 60)
                 result_desc = f"Match complete, you were defeated by **{opponent_card['player_name']}** and lost **{abs(trophy_change)}** trophies."
                 result_emoji = "💔"
 
@@ -471,7 +471,7 @@ class Ring(commands.Cog):
             if new_league_info['name'] != old_league_info['name'] and new_trophies > current_trophies:
                 # Check if this is the first time reaching this league
                 if isinstance(user_data, dict) and new_league_info['name'] not in user_data.get("leagues_unlocked", []):
-                    milestone_reward = 10000  # Example: 10,000 coins
+                    milestone_reward = 10000
                     promotion_message = f"Congratulations on your promotion to **{new_league_info['name']}**!"
             # --- Database Update ---
             match_history_entry = {
@@ -509,11 +509,12 @@ class Ring(commands.Cog):
                 description=result_desc,
                 color=result_color
             )
-            result_embed.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
+            footer_text = f"{interaction.user.display_name}"
+            result_embed.set_footer(text=footer_text, icon_url=interaction.user.display_avatar.url)
             
             # Clean single-line status display
             trophy_change_display = f"+{abs(trophy_change)}" if is_win else f"-{abs(trophy_change)}"
-            current_status = f"**Current Trophies:** {new_trophies} 🏆 ({trophy_change_display}) - **League:** {new_league_info['name']}"
+            current_status = f"`🏆 Trophies: {current_trophies} {trophy_change_display} -> {new_trophies} | League: {old_league_info['name']} -> {new_league_info['name']}`"
             
             result_embed.add_field(name="", value=current_status, inline=False)
             result_embed.set_thumbnail(url=new_league_info['icon_url'])
