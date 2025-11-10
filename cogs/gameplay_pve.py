@@ -56,14 +56,11 @@ class RingBattleHandler:
         return round_logs
 
     async def simulate_round(self, round_num):
-        """Simulates one round using the momentum system"""
         round_logs = []
 
-        # Get moves from AI for both sides (since it's full simulation)
         p1_approach, p1_move_idx, p1_push_pace, p1_finisher = self.player_ai_controller.choose_approach_and_move(self.fighter2, round_num)
         p2_approach, p2_move_idx, p2_push_pace, p2_finisher = self.ai_controller.choose_approach_and_move(self.fighter1, round_num)
 
-        # Store selections
         self.fighter1.current_approach = p1_approach
         self.fighter1.push_the_pace = p1_push_pace
         self.fighter1.selected_finisher = p1_finisher
@@ -78,16 +75,13 @@ class RingBattleHandler:
         round_logs.append(f"`{self.fighter1.name}` chooses **{p1_approach}**")
         round_logs.append(f"`{self.fighter2.name}` chooses **{p2_approach}**")
 
-        # Resolve lock-up
         lockup_result = self._resolve_lockup()
         if lockup_result:
             round_logs.append(lockup_result)
 
-        # Execute moves
         damage_logs = self._execute_moves()
         round_logs.extend(damage_logs)
 
-        # Post-round updates
         self._update_round_stats()
         round_logs.append(self._get_status_text(round_num))
 
@@ -116,14 +110,12 @@ class RingBattleHandler:
         return "Uneventful lock-up."
 
     def _execute_moves(self):
-        """Execute moves and calculate damage"""
         logs = []
         for attacker, defender in [(self.fighter1, self.fighter2), (self.fighter2, self.fighter1)]:
             if attacker.selected_move_index == -1 or not isinstance(attacker.selected_move_index, int):
                 continue
 
             moves_list = attacker.card.get("moves", [])
-            # Boundary check to prevent IndexError
             if not (0 <= attacker.selected_move_index < len(moves_list)):
                 logger.warning(f"{attacker.name}: selected_move_index {attacker.selected_move_index} out of range (0, {len(moves_list)})")
                 continue
@@ -132,31 +124,28 @@ class RingBattleHandler:
 
             move_data = attacker.card.get("moves", [])[attacker.selected_move_index]
             
-            # --- STAMINA COSTS & GATING ---
-            # Baseline costs by approach; Rest/Counter is cheap, Grapple is heavier.
             approach = getattr(attacker, "current_approach", None) or "Strike"
             base_cost = {"Strike": 10, "Grapple": 14, "Rest/Counter": 4}.get(approach, 10)
             
-            # Pushing pace costs extra
             if getattr(attacker, "push_the_pace", False):
                 base_cost += 6
             
-            # Too tired? If stamina is very low, significantly nerf damage or force a light action.
             exhausted = attacker.stamina < 15
             
-            # Deduct stamina (clamped to 0)
             attacker.stamina = max(0, attacker.stamina - base_cost)
             
-            # --- DAMAGE CALCULATION ---
             base_damage = random.randint(50, 110)
             
-            # Scale damage by stamina (0.5x at 0 stamina → 1.0x at 100 stamina)
             stamina_mod = 0.5 + (attacker.stamina / 200.0)
             if exhausted:
-                stamina_mod *= 0.8  # extra hit when fully gassed
+                stamina_mod *= 0.8  
+            ovr_attacker = attacker.card.get('ovr', 50)
+            ovr_defender = defender.card.get('ovr', 50)
+            ovr_diff = ovr_attacker - ovr_defender
             
+            ovr_modifier = max(min(ovr_diff * 0.0075, 0.20), -0.20)            
             momentum_mod = 1.0 + (attacker.momentum * 0.05)
-            damage = int(base_damage * stamina_mod * momentum_mod)
+            damage = int(base_damage * stamina_mod * momentum_mod * (1 + ovr_modifier))
             
             defender.health -= damage
             attacker.adjust_momentum(damage // 25)
