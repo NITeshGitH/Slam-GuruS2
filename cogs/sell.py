@@ -12,10 +12,8 @@ from typing import cast
 from motor.motor_asyncio import AsyncIOMotorCursor
 from datetime import datetime, timedelta
 
-# Set up logging with proper format
 logger = logging.getLogger(__name__)
 
-# Constants
 COMMAND_COOLDOWN = 5
 CACHE_DURATION_HOURS = 1
 
@@ -37,7 +35,6 @@ def with_database_retry(max_retries=3, retry_delay=1.0):
         return wrapper
     return decorator
 
-# Database service class
 class SellDatabaseService:
     @staticmethod
     @with_database_retry()

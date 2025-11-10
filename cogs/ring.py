@@ -6,12 +6,12 @@ import random
 import asyncio
 from typing import cast
 from motor.motor_asyncio import AsyncIOMotorLatentCommandCursor
-from datetime import datetime, timezone, timedelta, date
+from datetime import datetime, timezone
 
 from db import db
 from utilss.checks import check_maintenance
 from .gameplay_pve import RingBattleHandler
-from .gameplay_utils import CardSelectView, Fighter
+from .gameplay_utils import CardSelectView
 
 logger = logging.getLogger(__name__)
 
@@ -42,10 +42,10 @@ LEAGUES = [
 ]
 
 def get_league_info(trophies):
-    for league in reversed(LEAGUES): # Iterate backwards to find the highest league first
+    for league in reversed(LEAGUES):
         if trophies >= league["min_trophies"]:
             return {"name": league["name"], "icon_url": league["icon_url"]}
-    return {"name": "Unranked", "icon_url": "https://i.imgur.com/vYvQhjC.png"} # Fallback
+    return {"name": "Unranked", "icon_url": "https://i.imgur.com/vYvQhjC.png"}
 
 class Ring(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -68,9 +68,8 @@ class Ring(commands.Cog):
         return opponents[0] if opponents else None
 
     def create_progress_bar(self, current, maximum, length=10):
-        """Creates a visual progress bar using emojis"""
         filled = int((current / maximum) * length)
-        filled = max(0, min(length, filled))  # Clamp between 0 and length
+        filled = max(0, min(length, filled))
         
         if current <= 0:
             return "🟥" * length
@@ -117,7 +116,6 @@ class Ring(commands.Cog):
         if current_round_data["round_num"] > 0 or current_round_data.get("status"):
             rounds_data.append(current_round_data)
         
-        # Display rounds in batches of 3
         batch_size = 3
         for i in range(0, len(rounds_data), batch_size):
             batch = rounds_data[i:i+batch_size]
@@ -164,16 +162,13 @@ class Ring(commands.Cog):
                             inline=False
                         )
                 elif round_data["round_num"] > 0:
-                    # Round display
                     round_text = f"\n"
                     
-                    # Actions
                     if round_data["actions"]:
                         for action in round_data["actions"]:
                             action = action.replace("`", "**").replace("chooses", "➜")
                             round_text += f"{action}\n"
                     
-                    # Lock-up result
                     if round_data["lockup"]:
                         lockup = round_data["lockup"]
                         if "wins" in lockup:
@@ -182,13 +177,11 @@ class Ring(commands.Cog):
                             lockup = "💥 " + lockup
                         round_text += f"\n{lockup}\n"
                     
-                    # Damage
                     if round_data["damage"]:
                         round_text += "\n"
                         for dmg in round_data["damage"]:
                             round_text += f"💢 {dmg}\n"
                     
-                    # Status after round
                     if round_data["status"] and "Status after" in round_data["status"]:
                         status_lines = round_data["status"].split("\n")
                         if len(status_lines) >= 3:
@@ -236,7 +229,6 @@ class Ring(commands.Cog):
                         inline=False
                     )
             
-            # Set footer based on content
             if batch[0]['round_num'] == 0:
                 embed.set_footer(text="Ring Match • Opening Bell")
             else:
@@ -249,7 +241,6 @@ class Ring(commands.Cog):
             await asyncio.sleep(3)
 
     def calculate_trophy_change(self, is_win, user_ovr, opponent_ovr):
-        """Calculates trophy changes based on win/loss and OVR difference."""
         ovr_diff = user_ovr - opponent_ovr
 
         if is_win:
@@ -267,13 +258,12 @@ class Ring(commands.Cog):
 
     @app_commands.command(name="ring", description="Enter the ring for a solo PvE match to earn trophies and climb the leagues.")
     @check_maintenance()
-    @app_commands.checks.cooldown(1, 600.0, key=lambda i: i.user.id) # Cooldown updated to 10 minutes (600s)
+    @app_commands.checks.cooldown(1, 1800.0, key=lambda i: i.user.id)
     async def ring(self, interaction: discord.Interaction):
         await interaction.response.defer(thinking=True)
         user_id = str(interaction.user.id)
 
         try:
-            # This will be used to update the match count at the end
             update_payload = {} # type: ignore
             user_data = await db.users.find_one({"user_id": user_id})
 
@@ -282,7 +272,6 @@ class Ring(commands.Cog):
                 return
             user_cards_list = user_data.get("cards", []) if isinstance(user_data, dict) else []
 
-            # --- Daily Match Limit Check ---
             today = datetime.now(timezone.utc).date()
             last_match_date = None
             matches_today = 0
@@ -324,7 +313,6 @@ class Ring(commands.Cog):
                 await interaction.edit_original_response(content="Ring match canceled because you did not select a wrestler.", view=None)
                 return
 
-            # Instead of deleting the message, edit it to show the selected card.
             try:
                 if select_msg:
                     selection_embed = discord.Embed(
@@ -338,7 +326,7 @@ class Ring(commands.Cog):
                     selection_embed.set_footer(text="Finding a worthy opponent...")
                     await interaction.edit_original_response(content=None, embed=selection_embed, view=None)
             except (discord.HTTPException, discord.NotFound):
-                pass # If the message is gone for some reason, just continue.
+                pass
 
             moves_count = sum(1 for move in user_card.get('moves', []) if move)
             if moves_count < 3:
@@ -346,7 +334,6 @@ class Ring(commands.Cog):
                 current_trophies = user_data.get("trophies", 0) if isinstance(user_data, dict) else 0
                 new_trophies = max(0, current_trophies - penalty)
                 
-                # Merge trophy update with the daily count update
                 update_payload.setdefault("$set", {})["trophies"] = new_trophies # type: ignore
                 await db.users.update_one({"user_id": user_id}, update_payload)
 
@@ -358,31 +345,24 @@ class Ring(commands.Cog):
                 penalty_embed.add_field(name="Penalty", value=f"You have lost **{penalty}** trophies for failing to field a valid competitor.")
                 penalty_embed.add_field(name="Trophy Update", value=f"Old: {current_trophies} 🏆\nNew: **{new_trophies}** 🏆")
                 
-                # Since we may have already edited the original response, use followup.
                 await interaction.followup.send(embed=penalty_embed)
                 return
 
-            # --- Find a valid opponent ---
             opponent_data = None
             opponent_card = None
             
-            # Give a moment for the user to see their selection
             await asyncio.sleep(2)
 
-            for _ in range(5): # Try up to 5 times to find a valid opponent
+            for _ in range(5):
                 potential_opponent_data = await self.find_opponent(user_id)
                 if not potential_opponent_data:
-                    continue # Try again
-
-                # Check 1: Opponent must have at least 3 cards in their inventory
+                    continue
                 opponent_cards_list = potential_opponent_data.get("cards", [])
                 if len(opponent_cards_list) < 3:
-                    continue # This opponent is invalid, try to find another
-                
-                # Check 2: Opponent's highest OVR card must have at least 3 moves
+                    continue
                 potential_opponent_card = self.get_highest_ovr_card(opponent_cards_list)
                 if not potential_opponent_card:
-                    continue # No valid cards, try to find another
+                    continue
 
                 opponent_moves_count = sum(1 for move in potential_opponent_card.get('moves', []) if move)
                 if opponent_moves_count >= 3:
@@ -391,12 +371,10 @@ class Ring(commands.Cog):
                     break
 
             if not opponent_data or not opponent_card:
-                # 3. Auto-win if no opponent is found
                 reward = 15
                 current_trophies = user_data.get("trophies", 0) if isinstance(user_data, dict) else 0
                 new_trophies = current_trophies + reward
 
-                # Merge trophy update with the daily count update
                 update_payload.setdefault("$set", {})["trophies"] = new_trophies # type: ignore
                 await db.users.update_one({"user_id": user_id}, update_payload)
                 league_info = get_league_info(new_trophies)
@@ -410,13 +388,11 @@ class Ring(commands.Cog):
                 await interaction.followup.send(embed=auto_win_embed)
                 return
 
-            # --- Pre-Match Embed ---
             pre_match_embed = discord.Embed(
                 title="`Ring Match Starting!`",
                 color=discord.Color.dark_orange()
             )
 
-            # Get opponent's Discord user object
             opponent_user = await self.bot.fetch_user(int(opponent_data["user_id"]))
             opponent_mention = opponent_user.mention if opponent_user else opponent_data.get('username', 'Unknown')
 
@@ -430,13 +406,10 @@ class Ring(commands.Cog):
 
             await interaction.followup.send(embed=pre_match_embed)
 
-            # --- Setup Battle Handler ---
             handler = RingBattleHandler(self.bot, interaction, interaction.user, user_card, opponent_card, opponent_data.get("username", "The Challenger"))
 
-            # --- Full Battle Simulation & Round-by-Round Display ---
             round_logs = await handler.run_simulation()
 
-            # Display round logs with enhanced visuals
             await self.display_enhanced_battle_logs(
                 interaction, 
                 round_logs, 
@@ -545,10 +518,17 @@ class Ring(commands.Cog):
     @ring.error
     async def on_ring_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
         if isinstance(error, app_commands.CommandOnCooldown):
-            await interaction.followup.send(
-                f"You're on cooldown! Please wait **{error.retry_after:.0f} seconds** before your next ring match.",
+            ready_time = int(datetime.now(timezone.utc).timestamp() + error.retry_after)
+            await interaction.response.send_message(
+                f"You're on cooldown! Your next ring match is available <t:{ready_time}:R>.",
                 ephemeral=True
             )
+        else:
+            logger.error(f"An unexpected error occurred in the /ring command for user {interaction.user.id}: {error}", exc_info=True)
+            if interaction.response.is_done():
+                await interaction.followup.send("An unexpected error occurred while processing your match. Please try again later.", ephemeral=True)
+            else:
+                await interaction.response.send_message("An unexpected error occurred while processing your match. Please try again later.", ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(Ring(bot))
