@@ -108,7 +108,7 @@ class Cooldown(commands.Cog):
                         next_claim_time = next_claim_time.replace(tzinfo=timezone.utc)
                     if current_time < next_claim_time:
                         ready_time = int(next_claim_time.timestamp())
-                        cooldown_list.append(f"**Claim**: 🕒 <t:{ready_time}:R>")
+                        cooldown_list.append(f"**Claim**: `⏱️` <t:{ready_time}:R>")
                     else:
                         cooldown_list.append("**Claim**: `✅ Ready`")
                 else:
@@ -127,7 +127,7 @@ class Cooldown(commands.Cog):
 
                     if current_time < next_slots_time:
                         ready_time = int(next_slots_time.timestamp())
-                        cooldown_list.append(f"**Slots**: 🕒 <t:{ready_time}:R>")
+                        cooldown_list.append(f"**Slots**: `⏱️` <t:{ready_time}:R>")
                     else:
                         cooldown_list.append("**Slots**: `✅ Ready`")
                 else:
@@ -147,7 +147,7 @@ class Cooldown(commands.Cog):
                         next_spin_time = next_spin_time.replace(tzinfo=timezone.utc)
                     if current_time < next_spin_time:
                         ready_time = int(next_spin_time.timestamp())
-                        cooldown_list.append(f"**Spin**: 🕒 <t:{ready_time}:R>")
+                        cooldown_list.append(f"**Spin**: `⏱️` <t:{ready_time}:R>")
                     else:
                         cooldown_list.append("**Spin**: `✅ Ready`")
                 else:
@@ -167,7 +167,7 @@ class Cooldown(commands.Cog):
                         next_daily_time = next_daily_time.astimezone(timezone.utc)
                     if current_time < next_daily_time:
                         ready_time = int(next_daily_time.timestamp())
-                        cooldown_list.append(f"**Daily**: 🕒 <t:{ready_time}:R>")
+                        cooldown_list.append(f"**Daily**: `⏱️` <t:{ready_time}:R>")
                     else:
                         cooldown_list.append("**Daily**: `✅ Ready`")
                 else:
@@ -185,7 +185,7 @@ class Cooldown(commands.Cog):
                         next_weekly_time = next_weekly_time.replace(tzinfo=timezone.utc)
                     if current_time < next_weekly_time:
                         ready_time = int(next_weekly_time.timestamp())
-                        cooldown_list.append(f"**Weekly**: 🕒 <t:{ready_time}:R>")
+                        cooldown_list.append(f"**Weekly**: `⏱️` <t:{ready_time}:R>")
                     else:
                         cooldown_list.append("**Weekly**: `✅ Ready`")
                 else:
@@ -202,7 +202,7 @@ class Cooldown(commands.Cog):
                         next_monthly_time = next_monthly_time.replace(tzinfo=timezone.utc)
                     if current_time < next_monthly_time:
                         ready_time = int(next_monthly_time.timestamp())
-                        cooldown_list.append(f"**Monthly**: 🕒 <t:{ready_time}:R>")
+                        cooldown_list.append(f"**Monthly**: `⏱️` <t:{ready_time}:R>")
                     else:
                         cooldown_list.append("**Monthly**: `✅ Ready`")
                 else:
@@ -211,21 +211,18 @@ class Cooldown(commands.Cog):
                 logger.error(f"Error checking monthly cooldown: {e}", exc_info=True)
                 cooldown_list.append("Monthly: `❓ Error`")
 
-            # Check ring cooldown
             try:
                 daily_limit = 6
                 matches_today = 0
-                # Check daily limit
                 if isinstance(user_data, dict):
                     today = datetime.now(timezone.utc).date()
                     last_match_date_str = user_data.get("last_ring_match_date")
-                    last_match_date = datetime.fromisoformat(last_match_date_str).date() if last_match_date_str else None
+                    last_match_date = date.fromisoformat(last_match_date_str) if last_match_date_str else None
                     if last_match_date == today:
                         matches_today = user_data.get("ring_matches_today", 0)
                 
                 matches_left = daily_limit - matches_today
                 daily_status = f"(`{matches_left}/{daily_limit}` left)"
-                # Check time cooldown
                 next_ring_time = user_data.get("next_ring_time") if isinstance(user_data, dict) else None
                 if next_ring_time and current_time < next_ring_time:
                     if isinstance(next_ring_time, str):
@@ -233,7 +230,7 @@ class Cooldown(commands.Cog):
                     if next_ring_time.tzinfo is None:
                         next_ring_time = next_ring_time.replace(tzinfo=timezone.utc)
                     ready_time = int(next_ring_time.timestamp())
-                    cooldown_list.append(f"**Ring**: 🕒 <t:{ready_time}:R> {daily_status}")
+                    cooldown_list.append(f"**Ring**: `⏱️` <t:{ready_time}:R> {daily_status}")
                 else:
                     cooldown_list.append(f"**Ring**: `✅ Ready` {daily_status}")
             except Exception as e:
@@ -250,7 +247,7 @@ class Cooldown(commands.Cog):
 
                     if current_time < next_vote_time:
                         ready_time = int(next_vote_time.timestamp())
-                        cooldown_list.append(f"**Vote**: 🕒 <t:{ready_time}:R>")
+                        cooldown_list.append(f"**Vote**: `⏱️` <t:{ready_time}:R>")
                     else:
                         cooldown_list.append(f"**Vote**: `✅ Ready`")
                 else:

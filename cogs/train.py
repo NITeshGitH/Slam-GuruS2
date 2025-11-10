@@ -192,6 +192,29 @@ class MoveSelect(Select):
                 ephemeral=True
             )
 
+class MoveSelectView(View):
+    """A view that contains the MoveSelect dropdown."""
+    def __init__(self, moves, user_id, card_id, card_name, current_level, move_index, card_ovr):
+        super().__init__(timeout=60.0)
+        self.message: Optional[discord.Message] = None
+        self.user_id = user_id
+        self.add_item(MoveSelect(moves, user_id, card_id, card_name, current_level, move_index, card_ovr))
+
+    async def on_timeout(self):
+        if self.message:
+            try:
+                for item in self.children:
+                    item.disabled = True # type: ignore
+                embed = discord.Embed(
+                    title="Training Timed Out",
+                    description="You took too long to select a move. The training session has ended.",
+                    color=discord.Color.red()
+                )
+                await self.message.edit(embed=embed, view=self)
+                logger.info(f"Move selection timed out for user {self.user_id}")
+            except discord.NotFound:
+                pass # Message was likely deleted
+
 class ConfirmTrainingView(View):
     def __init__(self, user_id, card, card_id, move_index, selected_move, move_cost):
         super().__init__(timeout=30.0)
@@ -219,7 +242,7 @@ class ConfirmTrainingView(View):
             await interaction.response.send_message("This confirmation is not for you!", ephemeral=True)
             return
 
-        try:
+        try: # sourcery skip: extract-method
             # Get user data with consistent string ID
             user_data = await db.users.find_one({"user_id": str(self.user_id)})
             if not user_data:
@@ -227,14 +250,14 @@ class ConfirmTrainingView(View):
                 return
             
             await interaction.response.defer()
-            
+
             # Find the user document
             user_data = await db.users.find_one({"user_id": self.user_id})
             if not user_data:
                 await interaction.followup.send("User not found. Please try again.")
                 return
             
-            # Check if user has enough coins
+            # Re-check balance right before transaction
             current_balance = user_data.get('balance', 0) if isinstance(user_data, dict) else 0
             if current_balance < self.move_cost:
                 await interaction.followup.send(f"You need {self.move_cost:,} coins to learn a move!")
@@ -242,13 +265,14 @@ class ConfirmTrainingView(View):
             
             # Find the card in the user's cards
             card_index = None
-            for i, card in enumerate(user_data.get("cards", []) if isinstance(user_data, dict) else []):
-                if str(card.get("_id")) == str(self.card_id):
+            current_cards = user_data.get("cards", []) if isinstance(user_data, dict) else []
+            for i, c in enumerate(current_cards):
+                if str(c.get("_id")) == str(self.card_id):
                     card_index = i
                     break
             
             if card_index is None:
-                await interaction.followup.send("Card not found. It may have been sold or removed.")
+                await interaction.followup.send("Card not found. It may have been sold or removed.", ephemeral=True)
                 return
             
             # Get the current card
@@ -288,23 +312,64 @@ class ConfirmTrainingView(View):
                         break
             
             # Send confirmation message
-            embed = discord.Embed(
+            success_embed = discord.Embed(
                 title="Move Trained Successfully!",
                 description=f"**{self.card['player_name']}** has learned **{self.selected_move['name']}**!",
                 color=discord.Color.green()
             )
-            embed.add_field(name="Cost", value=f"{self.move_cost:,} coins", inline=True)
-            embed.add_field(name="New Balance", value=f"{current_balance - self.move_cost:,} coins", inline=True)
+            success_embed.add_field(name="Cost", value=f"{self.move_cost:,} coins", inline=True)
+            new_balance = current_balance - self.move_cost
+            success_embed.add_field(name="New Balance", value=f"{new_balance:,} coins", inline=True)
             
-            # Clear the view by editing the original message
-            if self.message:
-                await self.message.edit(view=None)
-                
-            await interaction.followup.send(embed=embed)
+            await interaction.followup.send(embed=success_embed, ephemeral=True)
             
+            # --- Continuous Training Logic ---
+            # Fetch the latest card data after update
+            updated_user_data = await db.users.find_one({"user_id": self.user_id})
+            updated_card = next((c for c in updated_user_data.get("cards", []) if str(c.get("_id")) == str(self.card_id)), None) # type: ignore
+
+            if not updated_card:
+                await interaction.edit_original_response(content="Could not find the card for the next training step.", view=None)
+                self.stop()
+                return
+
+            # Find the next trainable move slot
+            next_move_index = -1
+            current_moves = updated_card.get('moves', [None] * 5)
+            for i, level_req in enumerate(MOVE_LEARNING_THRESHOLDS):
+                if updated_card.get('level', 0) >= level_req and (i >= len(current_moves) or not current_moves[i]):
+                    next_move_index = i
+                    break
+
+            if next_move_index != -1:
+                # Get moves for the next slot
+                train_cog = interaction.client.get_cog("Train") # type: ignore
+                if not train_cog:
+                     await interaction.edit_original_response(content="An internal error occurred (Train cog not found).", view=None)
+                     return
+
+                next_level_threshold = MOVE_LEARNING_THRESHOLDS[next_move_index]
+                next_available_moves = train_cog.get_moves_for_wrestler(updated_card['player_name'], next_level_threshold)
+
+                if next_available_moves:
+                    # Create a new view for the next move selection
+                    next_view = MoveSelectView(
+                        next_available_moves, self.user_id, self.card_id, updated_card['player_name'],
+                        updated_card.get('level', 0), next_move_index, updated_card.get('ovr', 0)
+                    )
+                    # Update the original message with the new view
+                    next_embed = train_cog.create_move_selection_embed(updated_card, next_level_threshold)
+                    await interaction.edit_original_response(embed=next_embed, view=next_view)
+                    next_view.message = await interaction.original_response()
+                else:
+                    await interaction.edit_original_response(content="No more moves available to train for this card at its current level.", view=None)
+            else:
+                await interaction.edit_original_response(content="All available move slots for this card have been trained!", view=None)
+
             self.confirmed = True
             self.stop()
             logger.info(f"User {self.user_id} successfully trained {self.selected_move['name']} for {self.card['player_name']} and paid {self.move_cost} coins")
+        
         except Exception as e:
             logger.error(f"Error in confirm_callback: {e}")
             logger.error(traceback.format_exc())
@@ -315,7 +380,7 @@ class ConfirmTrainingView(View):
             await interaction.response.send_message("This isn't your training session!", ephemeral=True)
             return
         
-        await interaction.response.edit_message(content="Training canceled.", view=None)
+        await interaction.response.edit_message(content="Training session canceled.", embed=None, view=None)
         self.stop()
         logger.info(f"User {self.user_id} canceled move training")
 
@@ -376,42 +441,19 @@ class CardSelect(Select):
                 )
                 return
 
-            embed = discord.Embed(
-                title=f"Train {player_name}",
-                description=f"Select a move to learn",
-                color=discord.Color.blue()
-            )
-            
-            # Show current moves
-            current_moves = selected_card.get('moves', [None] * 5)
-            moves_text = ""
-            for i, move in enumerate(current_moves):
-                if move:
-                    moves_text += f"Move {i+1}: **{move['name']}**\n"
-                else:
-                    moves_text += f"Move {i+1}: Empty\n"
-            embed.add_field(name="Current Moves", value=moves_text, inline=False)
-            
-            # Add a note if these are signature moves
-            if player_name in WRESTLER_MOVES and str(level_threshold) in WRESTLER_MOVES[player_name]:
-                embed.add_field(
-                    name="Signature Moves",
-                    value=f"Training **authentic {player_name} moves** for this level!",
-                    inline=False
-                )
-            
-            move_select = MoveSelect(
+            # Create the embed and the view for move selection
+            embed = self.train_cog.create_move_selection_embed(selected_card, level_threshold)
+            view = MoveSelectView(
                 available_moves,
                 self.user_id,
                 card_id,
                 player_name,
                 current_level,
                 move_index,
-                card_ovr 
+                card_ovr
             )
-            view = View(timeout=60)
-            view.add_item(move_select)
             await interaction.response.edit_message(embed=embed, view=view)
+            view.message = await interaction.original_response()
         except Exception as e:
             logger.error(f"Error in CardSelect callback: {e}")
             logger.error(traceback.format_exc())
@@ -442,6 +484,27 @@ class Train(commands.Cog):
         self.bot = bot
         self.command_usage = {}  # Track command usage for rate limiting
 
+    def create_move_selection_embed(self, card: dict, level_threshold: int) -> discord.Embed:
+        """Helper function to create the standard move selection embed."""
+        embed = discord.Embed(
+            title=f"Train {card['player_name']}",
+            description=f"Select a move to learn for the Level {level_threshold} slot.",
+            color=discord.Color.blue()
+        )
+        
+        current_moves = card.get('moves', [None] * 5)
+        moves_text = ""
+        for i, move in enumerate(current_moves):
+            moves_text += f"Slot {i+1} (Lvl {MOVE_LEARNING_THRESHOLDS[i]}): **{move['name'] if move else 'Empty'}**\n"
+        embed.add_field(name="Current Moves", value=moves_text, inline=False)
+        
+        if card['player_name'] in WRESTLER_MOVES and str(level_threshold) in WRESTLER_MOVES[card['player_name']]:
+            embed.add_field(
+                name="Signature Moves Available!",
+                value=f"You can train authentic moves for **{card['player_name']}**!",
+                inline=False
+            )
+        return embed
     # Helper method to get moves based on wrestler name and level
     def get_moves_for_wrestler(self, wrestler_name, level_threshold):
         try:
@@ -493,7 +556,7 @@ class Train(commands.Cog):
                 )
                 return
 
-            cards = [card for card in (user_data.get("cards", []) if isinstance(user_data, dict) else []) if player.lower() in card.get("player_name", "").lower()]
+            cards = [card for card in (user_data.get("cards", []) if isinstance(user_data, dict) else []) if player.lower() == card.get("player_name", "").lower()]
 
             if not cards:
                 await interaction.response.send_message(
@@ -544,42 +607,14 @@ class Train(commands.Cog):
                     )
                     return
 
-                embed = discord.Embed(
-                    title=f"Train {player_name}",
-                    description=f"Select a move to learn",
-                    color=discord.Color.blue()
-                )
-                
-                # Show current moves
-                current_moves = card.get('moves', [None] * 5)
-                moves_text = ""
-                for i, move in enumerate(current_moves):
-                    if move:
-                        moves_text += f"Move {i+1}: **{move['name']}**\n"
-                    else:
-                        moves_text += f"Move {i+1}: Empty\n"
-                embed.add_field(name="Current Moves", value=moves_text, inline=False)
-                
-                # Add a note if these are signature moves
-                if player_name in WRESTLER_MOVES and str(level_threshold) in WRESTLER_MOVES[player_name]:
-                    embed.add_field(
-                        name="Signature Moves",
-                        value=f"Training **authentic {player_name} moves** for this level!",
-                        inline=False
-                    )
-                
-                move_select = MoveSelect(
+                embed = self.create_move_selection_embed(card, level_threshold)
+                view = MoveSelectView(
                     available_moves,
-                    user_id,
-                    str(card['_id']),
-                    card['player_name'],
-                    current_level,
-                    move_index,
-                    card_ovr 
+                    user_id, str(card['_id']), card['player_name'],
+                    current_level, move_index, card_ovr
                 )
-                view = View(timeout=60)
-                view.add_item(move_select)
                 await interaction.response.send_message(embed=embed, view=view)
+                view.message = await interaction.original_response()
                 logger.info(f"User {user_id} viewing move selection for {player_name}")
             else:
                 # If multiple cards, show selection menu
