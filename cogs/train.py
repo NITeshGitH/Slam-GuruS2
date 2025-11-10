@@ -435,9 +435,9 @@ class CardSelect(Select):
             available_moves = self.train_cog.get_moves_for_wrestler(player_name, level_threshold)
 
             if not available_moves:
-                await interaction.response.send_message(
-                    f"Error: No moves available for {player_name} at level {level_threshold}",
-                    ephemeral=True
+                await interaction.response.edit_message(
+                    content=f"Could not find trainable moves for **{player_name}**. Please contact an administrator to have them added.",
+                    view=None
                 )
                 return
 
@@ -515,18 +515,10 @@ class Train(commands.Cog):
             if wrestler_name in WRESTLER_MOVES and level_str in WRESTLER_MOVES[wrestler_name]:
                 # Return the wrestler's specific moves for this level
                 return WRESTLER_MOVES[wrestler_name][level_str]
-            
-            # If no specific moves are found, provide a list of high-quality generic moves.
-            # This ensures every wrestler has access to both Strike and Grapple options.
-            logger.info(f"No specific moves for {wrestler_name} at level {level_threshold}. Offering generic moves.")
-            generic_moves = [
-                {"name": f"Power Strike {level_threshold}", "description": "A powerful and direct striking attack.", "category": "Strike"},
-                {"name": f"Technical Strike {level_threshold}", "description": "A precise strike targeting a weak point.", "category": "Strike"},
-                {"name": f"Power Grapple {level_threshold}", "description": "A brute force grappling hold.", "category": "Grapple"},
-                {"name": f"Technical Grapple {level_threshold}", "description": "A complex and skillful grappling maneuver.", "category": "Grapple"}
-            ]
-            # Return a random selection of 2-3 generic moves to still provide choice
-            return random.sample(generic_moves, k=random.randint(2, 3))
+            else:
+                # If no specific moves are found, log it and return None.
+                logger.warning(f"No specific moves found for {wrestler_name} at level {level_threshold}. Moves need to be added to moves_database.py.")
+                return None
 
         except Exception as e:
             logger.error(f"Error getting moves for wrestler {wrestler_name}: {e}")
@@ -601,8 +593,8 @@ class Train(commands.Cog):
                 available_moves = self.get_moves_for_wrestler(player_name, level_threshold)
 
                 if not available_moves:
-                    await interaction.response.send_message(
-                        f"Error: No moves available for {player_name} at level {level_threshold}",
+                    await interaction.followup.send(
+                        f"Could not find trainable moves for **{player_name}**. Please contact an administrator to have them added.",
                         ephemeral=True
                     )
                     return
