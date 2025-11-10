@@ -493,7 +493,7 @@ class Train(commands.Cog):
                 )
                 return
 
-            cards = [card for card in (user_data.get("cards", []) if isinstance(user_data, dict) else []) if player.lower() == card.get("player_name", "").lower()]
+            cards = [card for card in (user_data.get("cards", []) if isinstance(user_data, dict) else []) if player.lower() in card.get("player_name", "").lower()]
 
             if not cards:
                 await interaction.response.send_message(
