@@ -231,14 +231,25 @@ class Ring(commands.Cog):
 
     @app_commands.command(name="ring", description="Enter the ring for a solo PvE match to earn trophies and climb the leagues.")
     @check_maintenance()
-    @app_commands.checks.cooldown(1, 1800.0, key=lambda i: i.user.id)
     async def ring(self, interaction: discord.Interaction):
         await interaction.response.defer(thinking=True)
         user_id = str(interaction.user.id)
 
         try:
-            update_payload = {} # type: ignore
             user_data = await db.users.find_one({"user_id": user_id})
+
+            # --- Persistent Cooldown Check ---
+            if isinstance(user_data, dict) and "next_ring_time" in user_data:
+                next_ring_time = user_data["next_ring_time"]
+                if isinstance(next_ring_time, datetime) and datetime.now(timezone.utc) < next_ring_time:
+                    ready_time = int(next_ring_time.timestamp())
+                    await interaction.followup.send(
+                        f"You're on cooldown! Your next ring match is available <t:{ready_time}:R>.",
+                        ephemeral=True
+                    )
+                    return
+            
+            update_payload = {}
 
             if not user_data:
                 await interaction.followup.send("You don't have an account yet. Use `/reset` to start your journey!", ephemeral=True)
@@ -484,27 +495,6 @@ class Ring(commands.Cog):
                     await interaction.edit_original_response(content="An unexpected error occurred. The match could not be completed.", embed=None, view=None)
                 except discord.HTTPException:
                     pass
-
-    @ring.error
-    async def on_ring_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
-        if isinstance(error, app_commands.CommandOnCooldown):
-            ready_time = int(datetime.now(timezone.utc).timestamp() + error.retry_after)
-            await interaction.response.send_message(
-                f"You're on cooldown! Your next ring match is available <t:{ready_time}:R>.",
-                ephemeral=True
-            )
-            next_ring_cooldown_dt = datetime.fromtimestamp(ready_time, tz=timezone.utc)
-            await db.users.update_one(
-                {"user_id": str(interaction.user.id)},
-                {"$set": {"next_ring_time": next_ring_cooldown_dt}},
-                upsert=True
-            )
-        else:
-            logger.error(f"An unexpected error occurred in the /ring command for user {interaction.user.id}: {error}", exc_info=True)
-            if interaction.response.is_done():
-                await interaction.followup.send("An unexpected error occurred while processing your match. Please try again later.", ephemeral=True)
-            else:
-                await interaction.response.send_message("An unexpected error occurred while processing your match. Please try again later.", ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(Ring(bot))

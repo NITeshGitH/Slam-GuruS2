@@ -285,17 +285,6 @@ class ConfirmTrainingView(View):
                         )
                         break
             
-            success_embed = discord.Embed(
-                title="Move Trained Successfully!",
-                description=f"**{self.card['player_name']}** has learned **{self.selected_move['name']}**!",
-                color=discord.Color.green()
-            )
-            success_embed.add_field(name="Cost", value=f"{self.move_cost:,} coins", inline=True)
-            new_balance = current_balance - self.move_cost
-            success_embed.add_field(name="New Balance", value=f"{new_balance:,} coins", inline=True)
-            
-            await interaction.followup.send(embed=success_embed, ephemeral=True)
-            
             updated_user_data = await db.users.find_one({"user_id": self.user_id})
             updated_card = next((c for c in updated_user_data.get("cards", []) if str(c.get("_id")) == str(self.card_id)), None) # type: ignore
 
@@ -332,7 +321,13 @@ class ConfirmTrainingView(View):
                     await interaction.edit_original_response(content="No more moves available to train for this card at its current level.", view=None)
             else:
                 await interaction.edit_original_response(content="All available move slots for this card have been trained!", view=None)
-
+                success_embed = discord.Embed(
+                    title="Training Complete!",
+                    description=f"**{self.card['player_name']}** has learned all available moves at its current level.",
+                    color=discord.Color.green()
+                )
+                await interaction.followup.send(embed=success_embed, ephemeral=True)
+                
             self.confirmed = True
             self.stop()
             logger.info(f"User {self.user_id} successfully trained {self.selected_move['name']} for {self.card['player_name']} and paid {self.move_cost} coins")
