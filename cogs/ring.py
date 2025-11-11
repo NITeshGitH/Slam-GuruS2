@@ -117,8 +117,13 @@ class Ring(commands.Cog):
             rounds_data.append(current_round_data)
         
         message_to_edit: Optional[discord.WebhookMessage] = None
-        batch_size = 3
+        batch_size = 2
+        is_first_batch = True
         for i in range(0, len(rounds_data), batch_size):
+            if not is_first_batch:
+                await asyncio.sleep(3)
+            is_first_batch = False
+            
             batch = rounds_data[i:i+batch_size]
             
             try:
@@ -169,7 +174,7 @@ class Ring(commands.Cog):
                                     f1_hp, f1_stamina, f1_momentum = int(f1_stats.split("HP ")[1].split(",")[0]), int(f1_stats.split("Stamina ")[1].split(",")[0]), int(f1_stats.split("Momentum ")[1])
                                     f2_hp, f2_stamina, f2_momentum = int(f2_stats.split("HP ")[1].split(",")[0]), int(f2_stats.split("Stamina ")[1].split(",")[0]), int(f2_stats.split("Momentum ")[1])
                                     
-                                    hp_bar_1, hp_bar_2 = self.create_progress_bar(f1_hp, 1000, 8), self.create_progress_bar(f2_hp, 1000, 8)
+                                    hp_bar_1, hp_bar_2 = self.create_progress_bar(f1_hp, 1000, 10), self.create_progress_bar(f2_hp, 1000, 10)
                                     
                                     round_text += f"\n`📊 Status:`\n`{fighter1_name}: ❤️:{f1_hp} {hp_bar_1}|⚡:{f1_stamina}|🔥:{f1_momentum}`\n`{fighter2_name}: ❤️:{f2_hp} {hp_bar_2}|⚡:{f2_stamina}|🔥:{f2_momentum}`"
                                 except (IndexError, ValueError):
@@ -180,6 +185,9 @@ class Ring(commands.Cog):
 
                     if field_name and field_value:
                         embed.add_field(name=field_name, value=field_value, inline=False)
+                        # Add a separator after the round, but not if it's the final result
+                        if "WINNER" not in str(round_data.get("status", "")) and "TIME LIMIT" not in str(round_data.get("status", "")):
+                            embed.add_field(name="", value="-" * 42, inline=False)
 
                     if round_data.get("status") and ("WINNER" in round_data["status"] or "TIME LIMIT" in round_data["status"]):
                         winner_text = round_data["status"]
@@ -189,19 +197,17 @@ class Ring(commands.Cog):
                         else:
                             embed.add_field(name="`⏰ Match Result`", value="The match has ended due to time limit!", inline=False)
 
-                    if round_index == 0:
-                        if batch[0]['round_num'] == 0:
-                            embed.set_footer(text="Ring Match • Opening Bell")
-                        else:
-                            embed.set_footer(text=f"Ring Match • Round {batch[0]['round_num']}")
-                    
-                    if round_index == 0:
-                        message_to_edit = await interaction.followup.send(embed=embed)
-                    elif message_to_edit:
-                        await message_to_edit.edit(embed=embed)
+                last_round_in_batch = batch[-1]['round_num']
+                if last_round_in_batch == 0:
+                    embed.set_footer(text="Ring Match • Opening Bell")
+                else:
+                    embed.set_footer(text=f"Ring Match • Rounds {batch[0]['round_num']} - {last_round_in_batch}")
 
-                    if round_index < len(batch) - 1:
-                        await asyncio.sleep(2)
+                # Send or edit the message
+                if i == 0: # First batch sends a new message
+                    message_to_edit = await interaction.followup.send(embed=embed)
+                elif message_to_edit: # Subsequent batches edit the first message
+                    await message_to_edit.edit(embed=embed)
 
             except Exception as e:
                 logger.error(f"Error displaying battle logs for batch starting at round {batch[0]['round_num']}: {e}", exc_info=True)
