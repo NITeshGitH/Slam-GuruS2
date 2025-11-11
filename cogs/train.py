@@ -551,7 +551,7 @@ class Train(commands.Cog):
             cards = [card for card in (user_data.get("cards", []) if isinstance(user_data, dict) else []) if player.lower() == card.get("player_name", "").lower()]
 
             if not cards:
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     f"You don't have any cards named '{player}'!",
                     ephemeral=True
                 )
@@ -573,7 +573,7 @@ class Train(commands.Cog):
                             break
 
             if not available_cards:
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     f"None of your '{player}' cards are eligible to learn moves!",
                     ephemeral=True
                 )
@@ -605,7 +605,7 @@ class Train(commands.Cog):
                     user_id, str(card['_id']), card['player_name'],
                     current_level, move_index, card_ovr
                 )
-                await interaction.response.send_message(embed=embed, view=view)
+                await interaction.followup.send(embed=embed, view=view)
                 view.message = await interaction.original_response()
                 logger.info(f"User {user_id} viewing move selection for {player_name}")
             else:
@@ -625,14 +625,14 @@ class Train(commands.Cog):
                     )
 
                 view = CardSelectView(available_cards, user_id, self)
-                await interaction.response.send_message(embed=embed, view=view)
+                await interaction.followup.send(embed=embed, view=view)
                 view.message = await interaction.original_response()
                 logger.info(f"User {user_id} viewing card selection for {player}")
                 
         except Exception as e:
             logger.error(f"Error in train command: {e}")
             logger.error(traceback.format_exc())
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "An error occurred while processing your request. Please try again later.",
                 ephemeral=True
             )
