@@ -493,7 +493,8 @@ class Train(commands.Cog):
         user_id = str(interaction.user.id)
         
         try:
-            # Check rate limit
+            await interaction.response.defer(thinking=True)
+
             if not await check_rate_limit(user_id, "train", 1, COMMAND_COOLDOWN):
                 await interaction.response.send_message(
                     f"Please wait before using this command again.",

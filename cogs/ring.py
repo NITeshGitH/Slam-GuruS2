@@ -355,7 +355,7 @@ class Ring(commands.Cog):
                 auto_win_embed = discord.Embed(
                     title="`Auto Win!`",
                     description=f"Your opponent failed to build a full team with stars. You have been granted the win. You earned `{reward}` trophies.",
-                    color=discord.Color.green()
+                    color=discord.Color.brand_green()
                 )
                 auto_win_embed.add_field(name="Trophy Update", value=f"`Current trophies: {new_trophies} 🏆 - League: {league_info['name']}`", inline=False)
                 await interaction.followup.send(embed=auto_win_embed)
@@ -402,7 +402,7 @@ class Ring(commands.Cog):
             
             if is_win:
                 result_title = "`Match Result`"
-                result_color = discord.Color.green()
+                result_color = discord.Color.from_rgb(2, 250, 79)
                 result_desc = f"Match complete, you defeated **{opponent_card['player_name']}** and earned **{abs(trophy_change)}** trophies."
                 result_emoji = "🎉"
             else:
