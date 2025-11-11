@@ -241,7 +241,10 @@ class Ring(commands.Cog):
             # --- Persistent Cooldown Check ---
             if isinstance(user_data, dict) and "next_ring_time" in user_data:
                 next_ring_time = user_data["next_ring_time"]
-                if isinstance(next_ring_time, datetime) and datetime.now(timezone.utc) < next_ring_time:
+                if isinstance(next_ring_time, datetime):
+                    if next_ring_time.tzinfo is None:
+                        next_ring_time = next_ring_time.replace(tzinfo=timezone.utc)
+                if isinstance(next_ring_time, datetime) and datetime.now(timezone.utc) < next_ring_time: # type: ignore
                     ready_time = int(next_ring_time.timestamp())
                     await interaction.followup.send(
                         f"You're on cooldown! Your next ring match is available <t:{ready_time}:R>.",
