@@ -17,7 +17,6 @@ COMMAND_COOLDOWN = 3
 CLAIM_COOLDOWN_HOURS = 1
 SLOTS_COOLDOWN_MINUTES = 30
 SPIN_COOLDOWN_HOURS = 1
-RING_COOLDOWN_MINUTES = 10
 DAILY_COOLDOWN_HOURS = 24
 VOTE_COOLDOWN_HOURS = 12
 VOTE_LINK = "https://top.gg/bot/1306262106135334993/vote"
@@ -100,7 +99,6 @@ class Cooldown(commands.Cog):
             
             cooldown_list = []
             
-            # Check claim cooldown
             try:
                 next_claim_time = user_data.get("next_claim_time") if isinstance(user_data, dict) else None
                 if next_claim_time:
@@ -116,9 +114,8 @@ class Cooldown(commands.Cog):
             except Exception as e:
                 logger.error(f"Error checking claim cooldown: {e}")
                 logger.error(traceback.format_exc())
-                cooldown_list.append("Claim: `❓ Error`")
+                cooldown_list.append("**Claim**: `❓ Error`")
             
-            # Check slots cooldown
             try:
                 next_slots_time = user_data.get("next_slots_time") if isinstance(user_data, dict) else None
                 if next_slots_time:
@@ -135,7 +132,7 @@ class Cooldown(commands.Cog):
             except Exception as e:
                 logger.error(f"Error checking slots cooldown: {e}")
                 logger.error(traceback.format_exc())
-                cooldown_list.append("Slots: `❓ Error`")
+                cooldown_list.append("**Slots**: `❓ Error`")
             
             # Check spin cooldown
             try:
@@ -155,9 +152,8 @@ class Cooldown(commands.Cog):
             except Exception as e:
                 logger.error(f"Error checking spin cooldown: {e}")
                 logger.error(traceback.format_exc())
-                cooldown_list.append("Spin: `❓ Error`")
-                
-            # Check daily cooldown
+                cooldown_list.append("**Spin**: `❓ Error`")
+
             try:
                 next_daily_time = user_data.get("next_daily_time") if isinstance(user_data, dict) else None
                 if next_daily_time:
@@ -175,9 +171,8 @@ class Cooldown(commands.Cog):
             except Exception as e:
                 logger.error(f"Error checking daily cooldown: {e}")
                 logger.error(traceback.format_exc())
-                cooldown_list.append("Daily: `❓ Error`")
+                cooldown_list.append("**Daily**: `❓ Error`")
 
-            # Check weekly cooldown
             try:
                 next_weekly_time = user_data.get("next_weekly_time") if isinstance(user_data, dict) else None
                 if next_weekly_time:
@@ -192,9 +187,8 @@ class Cooldown(commands.Cog):
                     cooldown_list.append("**Weekly**: `✅ Ready`")
             except Exception as e:
                 logger.error(f"Error checking weekly cooldown: {e}", exc_info=True)
-                cooldown_list.append("Weekly: `❓ Error`")
+                cooldown_list.append("**Weekly**: `❓ Error`")
 
-            # Check monthly cooldown
             try:
                 next_monthly_time = user_data.get("next_monthly_time") if isinstance(user_data, dict) else None
                 if next_monthly_time:
@@ -209,7 +203,7 @@ class Cooldown(commands.Cog):
                     cooldown_list.append("**Monthly**: `✅ Ready`")
             except Exception as e:
                 logger.error(f"Error checking monthly cooldown: {e}", exc_info=True)
-                cooldown_list.append("Monthly: `❓ Error`")
+                cooldown_list.append("**Monthly**: `❓ Error`")
 
             try:
                 daily_limit = 6
@@ -222,21 +216,24 @@ class Cooldown(commands.Cog):
                         matches_today = user_data.get("ring_matches_today", 0)
                 
                 matches_left = daily_limit - matches_today
-                daily_status = f"(`{matches_left}/{daily_limit}` left)"
+                daily_status = f"(`{matches_left}/{daily_limit} left`)"
+
                 next_ring_time = user_data.get("next_ring_time") if isinstance(user_data, dict) else None
-                if next_ring_time and current_time < next_ring_time:
+                if next_ring_time:
                     if isinstance(next_ring_time, str):
                         next_ring_time = datetime.fromisoformat(next_ring_time)
                     if next_ring_time.tzinfo is None:
                         next_ring_time = next_ring_time.replace(tzinfo=timezone.utc)
-                    ready_time = int(next_ring_time.timestamp())
-                    cooldown_list.append(f"**Ring**: `⏱️` <t:{ready_time}:R> {daily_status}")
+                    if current_time < next_ring_time:
+                        ready_time = int(next_ring_time.timestamp())
+                        cooldown_list.append(f"**Ring**: `⏱️` <t:{ready_time}:R> {daily_status}")
+                    else:
+                        cooldown_list.append(f"**Ring**: `✅ Ready` {daily_status}")
                 else:
                     cooldown_list.append(f"**Ring**: `✅ Ready` {daily_status}")
             except Exception as e:
-                cooldown_list.append("Ring: `❓ Error`")
-            
-            # Check vote cooldown
+                cooldown_list.append(f"**Ring**: `❓ Error` {daily_status}")
+
             try:
                 last_vote_time = user_data.get("last_vote_time") if isinstance(user_data, dict) else None
                 if last_vote_time:
@@ -255,7 +252,7 @@ class Cooldown(commands.Cog):
             except Exception as e:
                 logger.error(f"Error checking vote cooldown: {e}")
                 logger.error(traceback.format_exc())
-                cooldown_list.append("Vote: `❓ Error`")
+                cooldown_list.append("**Vote**: `❓ Error`")
 
             embed.description = "\n\n".join(cooldown_list)
             embed.set_footer(text=f"Owner: {target_user.display_name}", icon_url=target_user.display_avatar.url)
