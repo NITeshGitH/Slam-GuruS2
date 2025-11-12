@@ -9,11 +9,14 @@ from motor.motor_asyncio import AsyncIOMotorLatentCommandCursor
 from datetime import datetime, timezone, timedelta
 
 from db import db
+from config import check_rate_limit
 from utilss.checks import check_maintenance
 from .gameplay_pve import RingBattleHandler
 from .gameplay_utils import CardSelectView
 
 logger = logging.getLogger(__name__)
+
+COMMAND_COOLDOWN = 30
 
 LEAGUES = [
     {"name": "Unranked", "min_trophies": 0, "max_trophies": 399, "icon_url": "https://i.imgur.com/vYvQhjC.png"},
@@ -239,6 +242,13 @@ class Ring(commands.Cog):
     async def ring(self, interaction: discord.Interaction):
         await interaction.response.defer(thinking=True)
         user_id = str(interaction.user.id)
+
+        if not await check_rate_limit(user_id, "ring", 1, COMMAND_COOLDOWN):
+            await interaction.followup.send(
+                f"You're using the /ring command too frequently. Please wait before trying again.",
+                ephemeral=True
+            )
+            return
 
         try:
             user_data = await db.users.find_one({"user_id": user_id})
