@@ -218,19 +218,28 @@ class Cooldown(commands.Cog):
                 matches_left = daily_limit - matches_today
                 daily_status = f"(`{matches_left}/{daily_limit} left`)"
 
-                next_ring_time = user_data.get("next_ring_time") if isinstance(user_data, dict) else None
-                if next_ring_time:
-                    if isinstance(next_ring_time, str):
-                        next_ring_time = datetime.fromisoformat(next_ring_time)
-                    if next_ring_time.tzinfo is None:
-                        next_ring_time = next_ring_time.replace(tzinfo=timezone.utc)
-                    if current_time < next_ring_time:
-                        ready_time = int(next_ring_time.timestamp())
-                        cooldown_list.append(f"**Ring**: `⏱️` <t:{ready_time}:R> {daily_status}")
+                if matches_left <= 0:
+                    today = datetime.now(timezone.utc).date()
+                    tomorrow = today + timedelta(days=1)
+                    # Set to start of tomorrow (00:00 UTC)
+                    next_day_reset = datetime.combine(tomorrow, datetime.min.time()).replace(tzinfo=timezone.utc)
+                    ready_time = int(next_day_reset.timestamp())
+                    cooldown_list.append(f"**Ring**: `⏱️` <t:{ready_time}:R> {daily_status}")
+                else:
+                    # Normal case: check next_ring_time for the 30-min cooldown between matches
+                    next_ring_time = user_data.get("next_ring_time") if isinstance(user_data, dict) else None
+                    if next_ring_time:
+                        if isinstance(next_ring_time, str):
+                            next_ring_time = datetime.fromisoformat(next_ring_time)
+                        if next_ring_time.tzinfo is None:
+                            next_ring_time = next_ring_time.replace(tzinfo=timezone.utc)
+                        if current_time < next_ring_time:
+                            ready_time = int(next_ring_time.timestamp())
+                            cooldown_list.append(f"**Ring**: `⏱️` <t:{ready_time}:R> {daily_status}")
+                        else:
+                            cooldown_list.append(f"**Ring**: `✅ Ready` {daily_status}")
                     else:
                         cooldown_list.append(f"**Ring**: `✅ Ready` {daily_status}")
-                else:
-                    cooldown_list.append(f"**Ring**: `✅ Ready` {daily_status}")
             except Exception as e:
                 cooldown_list.append(f"**Ring**: `❓ Error` {daily_status}")
 
