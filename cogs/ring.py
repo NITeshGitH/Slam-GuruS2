@@ -303,6 +303,16 @@ class Ring(commands.Cog):
 
             if not user_card:
                 await interaction.edit_original_response(content="Ring match canceled because you did not select a wrestler.", view=None)
+                
+                try:
+                    next_ring_cooldown_time = datetime.now(timezone.utc) + timedelta(seconds=1800)
+                    await db.users.update_one(
+                        {"user_id": user_id},
+                        {"$set": {"next_ring_time": next_ring_cooldown_time}},
+                        upsert=True
+                    )
+                except Exception as e:
+                    logger.error(f"Failed to set next_ring_time for user {user_id} (no card selected): {e}", exc_info=True)
                 return
 
             try:
@@ -317,6 +327,16 @@ class Ring(commands.Cog):
                     selection_embed.add_field(name="Style", value=user_card.get('style', 'N/A'), inline=True)
                     selection_embed.set_footer(text="Finding a worthy opponent...")
                     await interaction.edit_original_response(content=None, embed=selection_embed, view=None)
+                    
+                    try:
+                        next_ring_cooldown_time = datetime.now(timezone.utc) + timedelta(seconds=1800)
+                        await db.users.update_one(
+                            {"user_id": user_id},
+                            {"$set": {"next_ring_time": next_ring_cooldown_time}},
+                            upsert=True
+                        )
+                    except Exception as e:
+                        logger.error(f"Failed to set next_ring_time for user {user_id}: {e}", exc_info=True)
             except (discord.HTTPException, discord.NotFound) as e:
                 try:
                     logger.warning(
@@ -325,16 +345,6 @@ class Ring(commands.Cog):
                     )
                 except Exception:
                     pass
-
-            try:
-                next_ring_cooldown_time = datetime.now(timezone.utc) + timedelta(seconds=1800)
-                await db.users.update_one(
-                    {"user_id": user_id},
-                    {"$set": {"next_ring_time": next_ring_cooldown_time}},
-                    upsert=True
-                )
-            except Exception as e:
-                logger.error(f"Failed to set next_ring_time for user {user_id}: {e}", exc_info=True)
 
             moves_count = sum(1 for move in user_card.get('moves', []) if move)
             if moves_count < 3:
