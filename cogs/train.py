@@ -169,6 +169,8 @@ class MoveSelect(Select):
             
             await interaction.response.edit_message(embed=embed, view=confirm_view)
             confirm_view.message = interaction.message
+            if self.view:
+                self.view.stop()
             
         except Exception as e:
             logger.error(f"Error in MoveSelect callback: {e}")
@@ -316,6 +318,7 @@ class ConfirmTrainingView(View):
                     )
                     next_embed = train_cog.create_move_selection_embed(updated_card, next_level_threshold)
                     await interaction.edit_original_response(embed=next_embed, view=next_view)
+                    logger.info(f"User {self.user_id} trained a move on {updated_card['player_name']} and is proceeding to the next move.")
                     next_view.message = interaction.message
                 else:
                     await interaction.edit_original_response(content="No more moves available to train for this card at its current level.", view=None)
@@ -324,6 +327,7 @@ class ConfirmTrainingView(View):
                 if train_cog:
                     final_embed = train_cog.create_move_selection_embed(updated_card, -1)
                     await interaction.edit_original_response(embed=final_embed, view=None)
+                    logger.info(f"User {self.user_id} has completed training for card {self.card['player_name']} ({self.card_id}).")
                 
             self.confirmed = True
             self.stop()
@@ -489,6 +493,7 @@ class Train(commands.Cog):
     @check_maintenance()
     async def train(self, interaction: discord.Interaction, player: str):
         user_id = str(interaction.user.id)
+        logger.info(f"User {user_id} initiated a training session for player: {player}")
         
         try:
             await interaction.response.defer(thinking=True)
