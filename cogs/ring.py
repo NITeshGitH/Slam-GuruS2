@@ -9,11 +9,14 @@ from motor.motor_asyncio import AsyncIOMotorLatentCommandCursor
 from datetime import datetime, timezone, timedelta
 
 from db import db
+from config import check_rate_limit
 from utilss.checks import check_maintenance
 from .gameplay_pve import RingBattleHandler
 from .gameplay_utils import CardSelectView
 
 logger = logging.getLogger(__name__)
+
+COMMAND_COOLDOWN = 30
 
 LEAGUES = [
     {"name": "Unranked", "min_trophies": 0, "max_trophies": 399, "icon_url": "https://i.imgur.com/vYvQhjC.png"},
@@ -240,6 +243,13 @@ class Ring(commands.Cog):
         await interaction.response.defer(thinking=True)
         user_id = str(interaction.user.id)
 
+        if not await check_rate_limit(user_id, "ring", 1, COMMAND_COOLDOWN):
+            await interaction.followup.send(
+                f"You're using the /ring command too frequently. Please wait before trying again.",
+                ephemeral=True
+            )
+            return
+
         try:
             user_data = await db.users.find_one({"user_id": user_id})
 
@@ -303,6 +313,16 @@ class Ring(commands.Cog):
 
             if not user_card:
                 await interaction.edit_original_response(content="Ring match canceled because you did not select a wrestler.", view=None)
+                
+                try:
+                    next_ring_cooldown_time = datetime.now(timezone.utc) + timedelta(seconds=1800)
+                    await db.users.update_one(
+                        {"user_id": user_id},
+                        {"$set": {"next_ring_time": next_ring_cooldown_time}},
+                        upsert=True
+                    )
+                except Exception as e:
+                    logger.error(f"Failed to set next_ring_time for user {user_id} (no card selected): {e}", exc_info=True)
                 return
 
             try:
@@ -317,8 +337,24 @@ class Ring(commands.Cog):
                     selection_embed.add_field(name="Style", value=user_card.get('style', 'N/A'), inline=True)
                     selection_embed.set_footer(text="Finding a worthy opponent...")
                     await interaction.edit_original_response(content=None, embed=selection_embed, view=None)
-            except (discord.HTTPException, discord.NotFound):
-                pass
+                    
+                    try:
+                        next_ring_cooldown_time = datetime.now(timezone.utc) + timedelta(seconds=1800)
+                        await db.users.update_one(
+                            {"user_id": user_id},
+                            {"$set": {"next_ring_time": next_ring_cooldown_time}},
+                            upsert=True
+                        )
+                    except Exception as e:
+                        logger.error(f"Failed to set next_ring_time for user {user_id}: {e}", exc_info=True)
+            except (discord.HTTPException, discord.NotFound) as e:
+                try:
+                    logger.warning(
+                        f"Could not edit original response to show selection embed for user {user_id}: {e}",
+                        exc_info=True
+                    )
+                except Exception:
+                    pass
 
             moves_count = sum(1 for move in user_card.get('moves', []) if move)
             if moves_count < 3:
