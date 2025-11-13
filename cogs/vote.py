@@ -919,14 +919,15 @@ class VoteCog(commands.Cog):
             )
             user_rank = int(higher_rank_count) + 1 if user_vote_streak > 0 else None
 
-            def format_username(username, max_length=15):
+            def format_username(username: str, max_length: int = 15) -> str:
                 """Format username with proper length and truncation"""
                 if len(username) <= max_length:
-                    return username.ljust(max_length)  # Left align and pad with spaces
+                    return username.ljust(max_length)
                 else:
-                    return username[:12] + "..."  # Truncate and add dots
+                    if max_length < 3:
+                        return "." * max_length
+                    return username[:max_length - 3] + "..."
 
-            # Create leaderboard text with improved formatting
             leaderboard_text = "`Top 10 Most Loyal Voters`\n```yaml\n"
             
             # Create header with separators

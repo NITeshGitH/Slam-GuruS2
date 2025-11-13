@@ -70,9 +70,20 @@ class ResetDatabaseService:
             "next_weekly_time": now,
             "next_monthly_time": now,
             "vote_streak": 0,
+            "trophies": 0,
+            "activity": {
+                "atlas_games": 0,
+                "atlas_wins": 0
+            },            
+            "trivia_streak": 0,
+            "trivia_correct": 0,
+            "trivia_total": 0,
             "last_vote_time": now,
             "vote_reminders_enabled": True,
-            "created_at": now
+            "created_at": now,
+            "claim_history": [],
+            "battle_history": [],
+            "ring_history": []
         }
         
         result = await db.users.insert_one(new_user_data)

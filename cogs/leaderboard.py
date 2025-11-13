@@ -103,6 +103,16 @@ class LeaderboardDatabaseService:
 
     @staticmethod
     @with_database_retry()
+    async def get_top_users_by_trivia_wins(limit=10): # type: ignore
+        """Get top users by Trivia wins directly from the database."""
+        cursor = cast(AsyncIOMotorCursor, await db.users.find(
+            {"trivia_correct": {"$exists": True, "$gt": 0}},
+            {"user_id": 1, "trivia_correct": 1}
+        )).sort("trivia_correct", -1).limit(limit)
+        return await cursor.to_list(length=limit)
+
+    @staticmethod
+    @with_database_retry()
     async def get_top_users_by_team_value(limit=10): # type: ignore
         """Get top users by team value using an aggregation pipeline"""
         pipeline = [
@@ -179,6 +189,21 @@ class LeaderboardDatabaseService:
 
     @staticmethod
     @with_database_retry()
+    async def get_user_rank_by_trivia_wins(user_id): # type: ignore
+        """Get user rank and Trivia wins efficiently."""
+        user_data = await db.users.find_one(
+            {"user_id": user_id},
+            {"trivia_correct": 1}
+        )
+        if not user_data or not isinstance(user_data, dict):
+            return None, 0
+            
+        user_trivia_wins = user_data.get("trivia_correct", 0)
+        higher_count: Any = await db.users.count_documents({"trivia_correct": {"$gt": user_trivia_wins}})
+        return int(higher_count) + 1, user_trivia_wins
+
+    @staticmethod
+    @with_database_retry()
     async def get_user_rank_by_trophies(user_id): # type: ignore
         """Get user rank and trophies efficiently."""
         user_data = await db.users.find_one(
@@ -205,14 +230,16 @@ class Leaderboard(commands.Cog):
         # Cache Discord usernames to reduce API calls
         self.username_cache = {}
         self.username_cache_expiry = {}
-        self.username_cache_duration = 3600  # Cache usernames for 1 hour
+        self.username_cache_duration = 3600
 
-    def _format_username(self, username, max_length=15):
+    def _format_username(self, username: str, max_length: int = 15) -> str:
         """Helper to format username with consistent padding and truncation."""
         if len(username) <= max_length:
             return username.ljust(max_length)
         else:
-            return username[:12] + "..."
+            if max_length < 3:
+                return "." * max_length
+            return username[:max_length - 3] + "..."
 
     async def get_username(self, user_id, interaction):
         """Get username with caching to reduce Discord API calls"""
@@ -651,27 +678,27 @@ class Leaderboard(commands.Cog):
             user_rank, user_trophies = await LeaderboardDatabaseService.get_user_rank_by_trophies(user_id)
             
             leaderboard_text = "`Top 10 Players by Trophies`\n```yaml\n"
-            leaderboard_text += "Rank | Owner           | Trophies  | League\n"
-            leaderboard_text += "-----+-----------------+-----------+----------------\n"
+            leaderboard_text += "Rank | Owner      | Trophies  | League\n"
+            leaderboard_text += "-----+------------+-----------+----------------\n"
 
             for index, user_data in enumerate(top_users):
                 raw_username = await self.get_username(user_data["user_id"], interaction)
-                formatted_username = self._format_username(raw_username, 15)
+                formatted_username = self._format_username(raw_username, 10)
                 trophies = user_data.get('trophies', 0)
                 trophies_str = f"{trophies:,}".rjust(9)
-                league_name = get_league_info(trophies).get("name", "Unranked")
+                league_name = get_league_info(trophies).get("name", "Unranked")[:15]
                 rank_display = f"{index + 1}".ljust(4)
                 leaderboard_text += f"{rank_display} | {formatted_username} | {trophies_str} | {league_name}\n"
 
             leaderboard_text += "```\n"
 
             is_user_in_top10 = any(u.get("user_id") == user_id for u in top_users)
-            if not is_user_in_top10 and user_rank:
+            if not is_user_in_top10 and user_rank is not None:
                 leaderboard_text += f"`{' '*16}📍 Your Rank{' '*16}`\n```yaml\n"
                 user_display_name = interaction.user.name
-                formatted_user = self._format_username(user_display_name, 15)
+                formatted_user = self._format_username(user_display_name, 10)
                 user_trophies_str = f"{user_trophies:,}".rjust(9)
-                user_league_name = get_league_info(user_trophies).get("name", "Unranked")
+                user_league_name = get_league_info(user_trophies).get("name", "Unranked")[:15]
                 user_rank_str = f"{user_rank}".ljust(4)
                 leaderboard_text += f"{user_rank_str} | {formatted_user} | {user_trophies_str} | {user_league_name}\n"
                 leaderboard_text += "```"
@@ -685,6 +712,67 @@ class Leaderboard(commands.Cog):
             await interaction.followup.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in trophies leaderboard command: {e}", exc_info=True)
+            await interaction.followup.send("An error occurred while showing the leaderboard. Please try again.", ephemeral=True)
+
+    @leaderboard_group.command(name="trivia", description="Show the trivia leaderboard.")
+    async def trivia(self, interaction: discord.Interaction):
+        user_id = str(interaction.user.id)
+        
+        try:
+            if not await check_rate_limit(user_id, "leaderboard_trivia", 1, COMMAND_COOLDOWN):
+                await interaction.response.send_message(
+                    f"Please wait before using this command again.",
+                    ephemeral=True
+                )
+                return
+                
+            await interaction.response.defer(thinking=True)
+
+            if not await LeaderboardDatabaseService.get_user_data(user_id):
+                await interaction.followup.send(
+                    "You don't have an account. Please use the `/reset` command to create one.",
+                    ephemeral=True
+                )
+                return
+
+            top_users = await LeaderboardDatabaseService.get_top_users_by_trivia_wins(10)
+            total_users = await LeaderboardDatabaseService.get_total_users()
+            
+            if not top_users:
+                await interaction.followup.send("📊 No users found on the trivia leaderboard! Go play some `/trivia` to be the first!", ephemeral=True)
+                return
+            
+            user_rank, user_trivia_wins = await LeaderboardDatabaseService.get_user_rank_by_trivia_wins(user_id)
+            
+            leaderboard_text = "`Top 10 Trivia Masters`\n```yaml\n"
+            leaderboard_text += "Rank | Owner           | Correct\n"
+            leaderboard_text += "-----+-----------------+----------\n"
+
+            for index, user_data in enumerate(top_users):
+                raw_username = await self.get_username(user_data["user_id"], interaction)
+                formatted_username = self._format_username(raw_username, 15)
+                wins = user_data.get('trivia_correct', 0)
+                wins_str = f"{wins}".rjust(8)
+                rank_display = f"{index + 1}".ljust(4)
+                leaderboard_text += f"{rank_display} | {formatted_username} | {wins_str}\n"
+
+            leaderboard_text += "```\n"
+
+            is_user_in_top10 = any(u.get("user_id") == user_id for u in top_users)
+            if not is_user_in_top10 and user_rank:
+                leaderboard_text += f"`{' '*16}📍 Your Rank{' '*16}`\n```yaml\n"
+                user_display_name = interaction.user.name
+                formatted_user = self._format_username(user_display_name, 15)
+                user_wins_str = f"{user_trivia_wins}".rjust(8)
+                user_rank_str = f"{user_rank}".ljust(4)
+                leaderboard_text += f"{user_rank_str} | {formatted_user} | {user_wins_str}\n"
+                leaderboard_text += "```"
+
+            embed = discord.Embed(title="`🧠 Trivia Leaderboard`", description=leaderboard_text, color=discord.Color.gold())
+            embed.set_footer(text=f"Total Users: {total_users}")
+            await interaction.followup.send(embed=embed)
+        except Exception as e:
+            logger.error(f"Error in trivia leaderboard command: {e}", exc_info=True)
             await interaction.followup.send("An error occurred while showing the leaderboard. Please try again.", ephemeral=True)
 
 async def setup(bot):

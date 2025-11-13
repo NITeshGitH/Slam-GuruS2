@@ -1,7 +1,7 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-from typing import Optional
+from typing import Optional, List
 from db import db
 from config import check_rate_limit
 import logging
@@ -10,20 +10,19 @@ import asyncio
 from functools import wraps
 from utilss.checks import check_maintenance
 from cogs.packs import PACK_COST_XP, CARDS_IN_PACK
+from cogs.daily import WEEKLY_REWARD_OVR, MONTHLY_REWARD_OVR
 
-# Set up logging with proper format
 logger = logging.getLogger(__name__)
 
 # Constants
-COMMAND_COOLDOWN = 3  # seconds between help command uses
+COMMAND_COOLDOWN = 3
 
-# Command information dictionary
 COMMAND_DETAILS = {
     "atlas start": {
         "description": "Starts a game of wrestler Atlas.",
         "usage": "/atlas start",
         "example": "/atlas start",
-        "notes": "• A word game where players name wrestlers based on the last letter.\n• See `/atlas-help` for full rules."
+        "notes": "• A word game where players name wrestlers based on the last letter.\n• See `/atlas help` for full rules."
     },
     "atlas leave": {
         "description": "Leaves the current Atlas game.",
@@ -75,8 +74,22 @@ COMMAND_DETAILS = {
         "example": "/daily",
         "notes": "• Rewards: 5,000 coins & 10 XP stars.\n• Maintains daily streak if claimed within 48 hours.\n• Get an 82-84 OVR card every 7-day streak!\n• Cards from streak bonus start at level 100."
     },
+    "weekly": {
+        "description": "Claims your free weekly superstar card.",
+        "usage": "/weekly",
+        "cooldown": "7 days",
+        "example": "/weekly",
+        "notes": f"• Rewards a guaranteed {WEEKLY_REWARD_OVR} OVR card."
+    },
+    "monthly": {
+        "description": "Claims your free monthly superstar card.",
+        "usage": "/monthly",
+        "cooldown": "30 days",
+        "example": "/monthly",
+        "notes": f"• Rewards a guaranteed {MONTHLY_REWARD_OVR} OVR card."
+    },
     "balance": {
-        "description": "Check your or another user's balance",
+        "description": "Check your or another user's coin and XP Star balance.",
         "usage": "/balance [user]",
         "example": "/balance @user",
         "notes": "• Shows current coin balance\n• Can check other users' balances"
@@ -85,7 +98,7 @@ COMMAND_DETAILS = {
         "description": "Views your or another user's profile.",
         "usage": "/profile [user]",
         "example": "/profile @user",
-        "notes": "• Shows team OVR, value, and key player statistics like win streak, trophies, and global rank."
+        "notes": "• Shows team OVR, value, and key player statistics like win streak, trophies, and global rank.\n• A great way to see a snapshot of a player's career."
     },
     "slots": {
         "description": "Play the slots machine to win coins",
@@ -131,17 +144,29 @@ COMMAND_DETAILS = {
         "example": "/leaderboard trophies",
         "notes": "• Ranks players by their total trophies from the `/ring` mode.\n• Shows your rank if not in top 10."
     },
+    "leaderboard trivia": {
+        "description": "Show the trivia leaderboard.",
+        "usage": "/leaderboard trivia",
+        "example": "/leaderboard trivia",
+        "notes": "• Ranks players by their total correct trivia answers.\n• Shows your rank if not in top 10."
+    },
+    "leaderboard-vote": {
+        "description": "View the top voters leaderboard.",
+        "usage": "/leaderboard-vote",
+        "example": "/leaderboard-vote",
+        "notes": "• Ranks players by their current vote streak.\n• Shows your rank if not in top 10."
+    },
     "cooldowns": {
         "description": "Checks your command cooldowns.",
         "usage": "/cooldowns",
         "example": "/cooldowns",
-        "notes": "• Shows remaining time for claim, daily, slots, and spin commands"
+        "notes": "• Shows remaining time for all commands with a cooldown, including daily, weekly, monthly, claim, spin, slots, ring, and vote."
     },
     "stars": {
         "description": "Shows your card collection.",
         "usage": "/stars",
         "example": "/stars",
-        "notes": "• Shows all your collected cards\n• Sorted by power\n• Shows buying and selling prices"
+        "notes": "• Shows all your collected cards, sorted by OVR.\n• Displays card ID, name, type, style, OVR, value, sale price, and level."
     },
     "buy": {
         "description": "Buy a WWE superstar card",
@@ -254,7 +279,6 @@ COMMAND_DETAILS = {
     }
 }
 
-# Decorator for database operation retries
 def with_database_retry(max_retries=3, retry_delay=1.0):
     def decorator(func):
         @wraps(func)
@@ -284,25 +308,34 @@ class HelpDatabaseService:
 class Help(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        # Command categories for organization
         self.categories = {
-            "💰 Economy": ["balance", "claim", "daily", "sell", "buy", "multisell", "pack"],
+            "💰 Economy": ["balance", "claim", "daily", "weekly", "monthly", "sell", "buy", "multisell", "pack"],
             "🎮 Cards": ["stars", "select", "train"],
             "⚔️ Battle": ["ring", "battle", "team", "battle-stats", "battle-guide"],
             "👤 Profile": ["profile", "cooldowns", "reset", "news", "results"],
-            "🎖 Rankings": ["leaderboard balance", "leaderboard streak", "leaderboard team", "leaderboard atlas", "leaderboard trophies"],
-            "🎲 Games": ["atlas start", "trivia", "slots", "spin"],
+            "🎖 Rankings": ["leaderboard balance", "leaderboard streak", "leaderboard team", "leaderboard atlas", "leaderboard trophies", "leaderboard trivia", "leaderboard-vote"],
+            "🎲 Games": ["atlas start", "atlas leave", "atlas end", "atlas status", "atlas history", "atlas stats", "atlas help", "trivia", "slots", "spin"],
             "❓ General": ["help", "ping", "privacy"]
         }
-
+        
+    async def command_autocomplete(self, interaction: discord.Interaction, current: str) -> List[app_commands.Choice[str]]:
+        """Autocompletes the command argument for the help command."""
+        commands = list(COMMAND_DETAILS.keys())
+        choices = [
+            app_commands.Choice(name=cmd, value=cmd)
+            for cmd in commands if current.lower() in cmd.lower()
+        ]
+        # Discord's limit for choices is 25
+        return choices[:25]
+        
     @app_commands.command(name="help", description="Shows a list of all commands or get detailed help for a specific command.")
     @check_maintenance()
     @app_commands.describe(command="Specific command to get help for")
+    @app_commands.autocomplete(command=command_autocomplete)
     async def help(self, interaction: discord.Interaction, command: Optional[str] = None):
         try:
             user_id = str(interaction.user.id)
             
-            # Check rate limit
             if not await check_rate_limit(user_id, "help", 1, COMMAND_COOLDOWN):
                 await interaction.response.send_message(
                     f"Please wait before using this command again.",
@@ -311,7 +344,6 @@ class Help(commands.Cog):
                 logger.warning(f"Rate limit hit for user {user_id} on help command")
                 return
                 
-            # Check if the user exists in the database
             user_data = await HelpDatabaseService.get_user_data(user_id)
 
             if not user_data and command != "reset":
@@ -323,7 +355,6 @@ class Help(commands.Cog):
                 return
         
             if command:
-                # --- Specific Command Help (New UI) ---
                 command = command.lower()
                 if command not in COMMAND_DETAILS:
                     await interaction.response.send_message(
@@ -335,7 +366,7 @@ class Help(commands.Cog):
                 
                 details = COMMAND_DETAILS[command]
                 embed = discord.Embed(
-                    title=f"❓ Command: `/{command}` ❓",
+                    title=f"`❓ Command: /{command} ❓`",
                     description=details["description"],
                     color=discord.Color.orange()
                 )
@@ -355,35 +386,21 @@ class Help(commands.Cog):
                     color=discord.Color.orange()
                 )
                 
-                # Add commands by category with descriptions
                 for category, cmd_list in self.categories.items():
-                    # Split emoji from category title for formatting
                     try:
                         emoji, title_text = category.split(' ', 1)
                         formatted_name = f"{emoji} __{title_text}__"
                     except ValueError:
                         formatted_name = f"__{category}__"
 
-                    command_values = []
-                    for cmd in cmd_list:
-                        # Get description from the details dictionary
-                        desc = COMMAND_DETAILS.get(cmd, {}).get("description", "No description available.")
-                        command_values.append(f"`/{cmd}` - {desc}")
-                    
-                    if command_values:
+                    if cmd_list:
+                        command_text = " ".join([f"`/{cmd}`" for cmd in cmd_list])
                         embed.add_field(
                             name=formatted_name,
-                            value="\n".join(command_values),
+                            value=command_text,
                             inline=False
                         )
                 
-                # Add Atlas commands to the footer for quick access
-                atlas_cmds = ["/atlas leave", "/atlas end", "/atlas status", "/atlas history", "/atlas stats", "/atlas help"]
-                embed.add_field(
-                    name="🌐 __Atlas Game Commands__",
-                    value=" ".join([f"`{cmd}`" for cmd in atlas_cmds]),
-                    inline=False
-                )
                 logger.info(f"User {user_id} viewed general help menu")
             
             await interaction.response.send_message(embed=embed)

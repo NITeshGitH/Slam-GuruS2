@@ -15,41 +15,42 @@ from utilss.history import log_claim_action
 logger = logging.getLogger(__name__)
 TRIVIA_TIMEOUT_SECONDS = 20
 REWARD_COINS = 100
+
 class TriviaDatabaseService:
     @staticmethod
     async def award_coins(user_id: int) -> Optional[int]:
-        """Calculates reward based on streak, awards coins, and returns the reward amount."""
-        try: # type: ignore
-            user_data = await db.users.find_one({"user_id": str(user_id)})
-            streak = user_data.get("trivia_streak", 0) if isinstance(user_data, dict) else 0
-            
-            # Calculate reward
+        try:
+            user_data_before_update = await db.users.find_one_and_update(
+                {"user_id": str(user_id)},
+                {"$inc": {"trivia_correct": 1, "trivia_total": 1, "trivia_streak": 1}},
+                upsert=True,
+                return_document=True
+            )
+
+            streak = user_data_before_update.get("trivia_streak", 0) if isinstance(user_data_before_update, dict) else 0
+
             reward = REWARD_COINS
             if streak > 5:
                 reward //= 2
 
-            # Update DB # type: ignore
-            await db.users.update_one(
+            await db.users.update_one( # type: ignore
                 {"user_id": str(user_id)},
-                {"$inc": {"balance": reward, "trivia_correct": 1, "trivia_total": 1, "trivia_streak": 1}},
-                upsert=True
+                {"$inc": {"balance": reward}}
             )
+
             logger.info(f"Awarded {reward} coins to user {user_id} for winning trivia.")
             return reward
         except Exception as e:
             logger.error(f"Failed to award trivia coins to user {user_id}: {e}")
             return None
-            
+
     @staticmethod
     async def record_incorrect_answer(user_id: int):
-        """Updates stats for an incorrect answer and resets streak."""
-        try: # type: ignore
-            await db.users.update_one(
+        """Atomically updates stats for an incorrect answer and resets the streak."""
+        try:
+            await db.users.find_one_and_update( # type: ignore
                 {"user_id": str(user_id)},
-                {
-                    "$inc": {"trivia_total": 1},
-                    "$set": {"trivia_streak": 0}
-                },
+                {"$inc": {"trivia_total": 1}, "$set": {"trivia_streak": 0}},
                 upsert=True
             )
         except Exception as e:
@@ -95,7 +96,6 @@ class TriviaView(discord.ui.View):
             
         self.answered_users.add(interaction.user.id)
 
-        # Safely access interaction data to prevent type errors
         data = interaction.data
         if not data or not isinstance(data, dict):
             return
@@ -130,7 +130,7 @@ class TriviaView(discord.ui.View):
             
             await interaction.response.edit_message(embed=result_embed, view=self)
             self._cleanup_game_state()
-            self.stop() # Stop the view from listening for more interactions
+            self.stop()
         else:
             await TriviaDatabaseService.record_incorrect_answer(interaction.user.id)
             await interaction.response.send_message("❌ That's not the right answer. Try again!", ephemeral=True)
