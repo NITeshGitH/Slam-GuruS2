@@ -168,7 +168,7 @@ class MoveSelect(Select):
             embed.add_field(name="Current Balance", value=f"{current_balance:,}", inline=True)
             
             await interaction.response.edit_message(embed=embed, view=confirm_view)
-            confirm_view.message = await interaction.original_response()
+            confirm_view.message = interaction.message
             
         except Exception as e:
             logger.error(f"Error in MoveSelect callback: {e}")
@@ -316,7 +316,7 @@ class ConfirmTrainingView(View):
                     )
                     next_embed = train_cog.create_move_selection_embed(updated_card, next_level_threshold)
                     await interaction.edit_original_response(embed=next_embed, view=next_view)
-                    next_view.message = await interaction.original_response()
+                    next_view.message = interaction.message
                 else:
                     await interaction.edit_original_response(content="No more moves available to train for this card at its current level.", view=None)
             else:
@@ -412,7 +412,7 @@ class CardSelect(Select):
                 card_ovr
             )
             await interaction.response.edit_message(embed=embed, view=view)
-            view.message = await interaction.original_response()
+            view.message = interaction.message
         except Exception as e:
             logger.error(f"Error in CardSelect callback: {e}")
             logger.error(traceback.format_exc())
@@ -570,8 +570,8 @@ class Train(commands.Cog):
                     user_id, str(card['_id']), card['player_name'],
                     current_level, move_index, card_ovr
                 )
-                await interaction.followup.send(embed=embed, view=view)
-                view.message = await interaction.original_response()
+                sent_message = await interaction.followup.send(embed=embed, view=view, wait=True)
+                view.message = sent_message
                 logger.info(f"User {user_id} viewing move selection for {player_name}")
             else:
                 # If multiple cards, show selection menu
@@ -590,8 +590,8 @@ class Train(commands.Cog):
                     )
 
                 view = CardSelectView(available_cards, user_id, self)
-                await interaction.followup.send(embed=embed, view=view)
-                view.message = await interaction.original_response()
+                sent_message = await interaction.followup.send(embed=embed, view=view, wait=True)
+                view.message = sent_message
                 logger.info(f"User {user_id} viewing card selection for {player}")
                 
         except Exception as e:
