@@ -679,7 +679,7 @@ class Leaderboard(commands.Cog):
             
             leaderboard_text = "`Top 10 Players by Trophies`\n```yaml\n"
             leaderboard_text += "Rank | Owner      | Trophies  | League\n"
-            leaderboard_text += "-----+------------+-----------+----------------\n"
+            leaderboard_text += "-----+------------+-----------+-------------\n"
 
             for index, user_data in enumerate(top_users):
                 raw_username = await self.get_username(user_data["user_id"], interaction)

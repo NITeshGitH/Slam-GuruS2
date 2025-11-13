@@ -324,7 +324,7 @@ class ConfirmTrainingView(View):
                 success_embed = discord.Embed(
                     title="Training Complete!",
                     description=f"**{self.card['player_name']}** has learned all available moves at its current level.",
-                    color=discord.Color.green()
+                    color=discord.Color.from_rgb(2, 250, 79)
                 )
                 await interaction.followup.send(embed=success_embed, ephemeral=True)
                 
@@ -445,10 +445,16 @@ class Train(commands.Cog):
 
     def create_move_selection_embed(self, card: dict, level_threshold: int) -> discord.Embed:
         """Helper function to create the standard move selection embed."""
+        if level_threshold == -1:
+            title = f"Training Complete for {card['player_name']}"
+            description = "All available move slots have been trained!"
+            color = discord.Color.from_rgb(2, 250, 79)
+        else:
+            title = f"Train {card['player_name']}"
+            description = f"Select a move to learn for the Level {level_threshold} slot."
+            color = discord.Color.from_rgb(5, 228, 252)
         embed = discord.Embed(
-            title=f"Train {card['player_name']}",
-            description=f"Select a move to learn for the Level {level_threshold} slot.",
-            color=discord.Color.blue()
+            title=title, description=description, color=color
         )
         
         current_moves = card.get('moves', [None] * 5)
@@ -457,7 +463,7 @@ class Train(commands.Cog):
             moves_text += f"Slot {i+1} (Lvl {MOVE_LEARNING_THRESHOLDS[i]}): **{move['name'] if move else 'Empty'}**\n"
         embed.add_field(name="Current Moves", value=moves_text, inline=False)
         
-        if card['player_name'] in WRESTLER_MOVES and str(level_threshold) in WRESTLER_MOVES[card['player_name']]:
+        if level_threshold != -1 and card['player_name'] in WRESTLER_MOVES and str(level_threshold) in WRESTLER_MOVES[card['player_name']]:
             embed.add_field(
                 name="Signature Moves Available!",
                 value=f"You can train authentic moves for **{card['player_name']}**!",
@@ -572,7 +578,7 @@ class Train(commands.Cog):
                 embed = discord.Embed(
                     title=f"Multiple {player} Cards Found",
                     description="Please select which card you want to train.",
-                    color=discord.Color.blue()
+                    color=discord.Color.from_rgb(5, 228, 252)
                 )
                 
                 for card, move_index in available_cards:
