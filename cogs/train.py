@@ -198,7 +198,7 @@ class MoveSelectView(View):
                 )
                 await self.message.edit(embed=embed, view=self)
                 logger.info(f"Move selection timed out for user {self.user_id}")
-            except discord.NotFound:
+            except (discord.NotFound, discord.HTTPException):
                 pass
 
 class ConfirmTrainingView(View):
@@ -320,13 +320,10 @@ class ConfirmTrainingView(View):
                 else:
                     await interaction.edit_original_response(content="No more moves available to train for this card at its current level.", view=None)
             else:
-                await interaction.edit_original_response(content="All available move slots for this card have been trained!", view=None)
-                success_embed = discord.Embed(
-                    title="Training Complete!",
-                    description=f"**{self.card['player_name']}** has learned all available moves at its current level.",
-                    color=discord.Color.from_rgb(2, 250, 79)
-                )
-                await interaction.followup.send(embed=success_embed, ephemeral=True)
+                train_cog = interaction.client.get_cog("Train") # type: ignore
+                if train_cog:
+                    final_embed = train_cog.create_move_selection_embed(updated_card, -1)
+                    await interaction.edit_original_response(embed=final_embed, view=None)
                 
             self.confirmed = True
             self.stop()
