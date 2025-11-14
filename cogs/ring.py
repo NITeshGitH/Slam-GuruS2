@@ -473,7 +473,7 @@ class Ring(commands.Cog):
                 # Check if this is the first time reaching this league
                 if isinstance(user_data, dict) and new_league_info['name'] not in user_data.get("leagues_unlocked", []):
                     milestone_reward = 10000
-                    promotion_message = f"Congratulations on your promotion to **{new_league_info['name']}**!"
+                    promotion_message = f"Congratulations on your promotion to {new_league_info['name']}!"
             match_history_entry = {
                 "opponent_id": opponent_data["user_id"],
                 "opponent_name": opponent_data.get("username", "Unknown"),
@@ -521,7 +521,7 @@ class Ring(commands.Cog):
 
             if new_league_info['name'] != old_league_info['name']:
                 if promotion_message:
-                    result_embed.add_field(name="🏆 Promotion Bonus!", value=f"You earned **{milestone_reward:,}** coins for reaching a new league!", inline=False)
+                    result_embed.add_field(name="`🏆 Promotion Bonus!`", value=f"`You earned {milestone_reward:,} coins for reaching a new league!`", inline=False)
                     result_embed.set_footer(text=promotion_message)
                 elif new_trophies > current_trophies:
                     result_embed.set_footer(text=f"Congratulations on your promotion to {new_league_info['name']}! {result_emoji}")
