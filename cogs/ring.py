@@ -177,7 +177,7 @@ class Ring(commands.Cog):
                                     round_text += f"\n`📊 Status:`\n`{fighter1_name}: ❤️:{f1_hp} {hp_bar_1}|⚡:{f1_stamina}|🔥:{f1_momentum}`\n`{fighter2_name}: ❤️:{f2_hp} {hp_bar_2}|⚡:{f2_stamina}|🔥:{f2_momentum}`\n"
                                     # Add a separator for the next round, if it's not the final result
                                     if "WINNER" not in str(round_data.get("status", "")) and "TIME LIMIT" not in str(round_data.get("status", "")):
-                                        round_text += "`------------------------------------------`"
+                                        round_text += "`----------------------------------------------`"
                                 except (IndexError, ValueError):
                                     pass
                         
