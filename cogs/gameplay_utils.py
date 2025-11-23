@@ -316,15 +316,15 @@ class CommentaryEngine:
 
         # 4. Add strategy-specific flavor
         strategy_desc = ""
-        if fighter.match_strategy == "Daredevil" and is_high_risk_move(move_name): # Daredevil bonus
+        if fighter.match_strategy == "Daredevil" and is_high_risk_move(move_name):
             strategy_desc += random.choice(self.DAREDEVIL_STRATEGY_PHRASES)
-        if fighter.push_the_pace: # Pushing the pace is a universal sign of aggression
-            strategy_desc = random.choice(self.AGGRESSOR_STRATEGY_PHRASES)
+        elif fighter.match_strategy == "Aggressor":
+            strategy_desc += random.choice(self.AGGRESSOR_STRATEGY_PHRASES)
 
         # 5. Chain mechanic flavor
         if is_chain:
             intro = random.choice(self.CHAIN_MOVE_PHRASES).format(fighter=fighter)
-            if fighter.match_strategy == "Chain Wrestler": # Only add if it's a chain move and strategy matches
+            if fighter.match_strategy == "Chain Wrestler":
                 strategy_desc += random.choice(self.CHAIN_STRATEGY_PHRASES)
 
         # Combine all parts
@@ -333,10 +333,6 @@ class CommentaryEngine:
         return action
 
 def get_move_category(move_data: Dict[str, Any]) -> str:
-    """
-    Gets the category of a move from its data dictionary.
-    Defaults to 'Strike' if the category is not defined.
-    """
     return move_data.get("category", "Strike")
 
 # New: Heuristic for High Risk moves
@@ -345,16 +341,14 @@ def is_high_risk_move(move_name: str) -> bool:
     return any(hr in move_name_lower for hr in ["splash", "moonsault", "dive", "top rope", "springboard", "450", "630", "swanton", "phoenix", "shooting star", "hurricanrana"])
 
 def get_chain_probability(winner_spd: int, loser_spd: int) -> float:
-    """Calculates the probability of a chain move based on SPD difference."""
     spd_diff = winner_spd - loser_spd
     if spd_diff <= 0:
-        return 0.0  # No chance if slower or same speed
+        return 0.0
 
-    base_chance = 0.25  # 25% base chance
-    scaled_chance = base_chance + (spd_diff * 0.005)  # +0.5% per SPD point
-    return min(0.6, max(0.1, scaled_chance))  # Cap between 10%-60%
+    base_chance = 0.25
+    scaled_chance = base_chance + (spd_diff * 0.005)
+    return min(0.6, max(0.1, scaled_chance))
 
-# New UI for the redesigned battle system
 class StrategySelectView(View):
     """A view for selecting a match strategy before the battle."""
     def __init__(self, user_id: int):

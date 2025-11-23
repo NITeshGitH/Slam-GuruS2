@@ -62,12 +62,12 @@ class RingBattleHandler:
         p2_approach, p2_move_idx, p2_push_pace, p2_finisher = self.ai_controller.choose_approach_and_move(self.fighter1, round_num)
 
         self.fighter1.current_approach = p1_approach
-        self.fighter1.push_the_pace = p1_push_pace
+        self.fighter1.is_taunting = (p1_approach == "Taunt")
         self.fighter1.selected_finisher = p1_finisher
         self.fighter1.selected_move_index = p1_move_idx
 
         self.fighter2.current_approach = p2_approach
-        self.fighter2.push_the_pace = p2_push_pace
+        self.fighter2.is_taunting = (p2_approach == "Taunt")
         self.fighter2.selected_finisher = p2_finisher
         self.fighter2.selected_move_index = p2_move_idx
 
@@ -127,9 +127,6 @@ class RingBattleHandler:
             approach = getattr(attacker, "current_approach", None) or "Strike"
             base_cost = {"Strike": 10, "Grapple": 14, "Rest/Counter": 4}.get(approach, 10)
             
-            if getattr(attacker, "push_the_pace", False):
-                base_cost += 6
-            
             exhausted = attacker.stamina < 15
             
             attacker.stamina = max(0, attacker.stamina - base_cost)
@@ -161,7 +158,7 @@ class RingBattleHandler:
             # Bonus if resting, penalty if pushing
             if getattr(f, "current_approach", "") == "Rest/Counter":
                 passive += 6
-            if getattr(f, "push_the_pace", False):
+            if getattr(f, "current_approach", "") in ("Strike", "Grapple"):
                 passive = max(2, passive - 4)
             # Apply and clamp
             f.stamina = min(100, f.stamina + passive)
