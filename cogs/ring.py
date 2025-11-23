@@ -175,7 +175,6 @@ class Ring(commands.Cog):
                                     hp_bar_1, hp_bar_2 = self.create_progress_bar(f1_hp, 1000, 10), self.create_progress_bar(f2_hp, 1000, 10)
                                     
                                     round_text += f"\n`📊 Status:`\n`{fighter1_name}: ❤️:{f1_hp} {hp_bar_1}|⚡:{f1_stamina}|🔥:{f1_momentum}`\n`{fighter2_name}: ❤️:{f2_hp} {hp_bar_2}|⚡:{f2_stamina}|🔥:{f2_momentum}`\n"
-                                    # Add a separator for the next round, if it's not the final result
                                     if "WINNER" not in str(round_data.get("status", "")) and "TIME LIMIT" not in str(round_data.get("status", "")):
                                         round_text += "`----------------------------------------------`"
                                 except (IndexError, ValueError):

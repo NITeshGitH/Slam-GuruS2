@@ -470,6 +470,7 @@ class MoveSelectView(View):
         self.add_item(Button(label="🔥 Strike", style=discord.ButtonStyle.red, custom_id="approach_Strike"))
         self.add_item(Button(label="🤼 Grapple", style=discord.ButtonStyle.blurple, custom_id="approach_Grapple"))
         self.add_item(Button(label="💤 Rest/Counter", style=discord.ButtonStyle.green, custom_id="approach_Rest/Counter"))
+        self.add_item(Button(label="🗣️ Taunt", style=discord.ButtonStyle.secondary, custom_id="approach_Taunt"))
         if self.fighter.momentum >= 5:
             finisher_button = Button(label="💥 Go for the Finish!", style=discord.ButtonStyle.danger, custom_id="approach_Finisher")
             self.add_item(finisher_button)
@@ -503,6 +504,13 @@ class MoveSelectView(View):
             self.stop()
             return
 
+        # If Taunt is chosen, it's an automatic action.
+        if self.selected_approach == "Taunt":
+            self.selected_move_index = -1
+            await interaction.edit_original_response(content="✅ **Action Chosen:** `Taunt`", view=None)
+            self.stop()
+            return
+
         if self.selected_approach == "Finisher":
             self.selected_finisher = True
             self.selected_move_index = 4 # Finisher is always the 5th move (index 4)
@@ -516,10 +524,7 @@ class MoveSelectView(View):
         self.stage = "move_selection"
         self.clear_items()
         
-        # Add "Push the Pace" toggle
-        self.push_pace_button = Button(label="Push the Pace (Off)", style=discord.ButtonStyle.secondary, custom_id="toggle_push_pace")
-        self.push_pace_button.callback = self._toggle_push_pace_callback
-        self.add_item(self.push_pace_button)
+
 
         # Add a check to ensure selected_approach is not None before using it
         if not self.selected_approach:
@@ -559,20 +564,6 @@ class MoveSelectView(View):
 
         await interaction.edit_original_response(content=f"**Approach: {self.selected_approach}**\nChoose your move:", view=self)
 
-    async def _toggle_push_pace_callback(self, interaction: discord.Interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This isn't your battle!", ephemeral=True)
-            return
-        
-        self.push_the_pace = not self.push_the_pace
-        if self.push_the_pace:
-            self.push_pace_button.label = "Push the Pace (On)"
-            self.push_pace_button.style = discord.ButtonStyle.success
-        else:
-            self.push_pace_button.label = "Push the Pace (Off)"
-            self.push_pace_button.style = discord.ButtonStyle.secondary
-        
-        await interaction.response.edit_message(view=self)
 
     async def _move_selection_callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.user_id:
@@ -879,7 +870,7 @@ class Fighter:
         self.match_strategy: Optional[str] = None # New: Chosen match strategy
 
         self.current_approach: Optional[str] = None # New: Chosen approach for the current round
-        self.push_the_pace: bool = False # New: Whether player chose to push the pace
+        self.is_taunting: bool = False # New: Whether player chose to taunt
         self.selected_finisher: bool = False # New: Whether player chose to go for finisher
         self.selected_move_index: Union[int, str] = -1 # New: Index of the selected move
     def get_moves_by_category(self, category: str) -> List[dict]:

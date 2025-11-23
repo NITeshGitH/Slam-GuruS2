@@ -11,6 +11,13 @@ from .gameplay_utils import (
     STYLE_EMOJIS, TYPE_EMOJIS, STYLE_ADVANTAGE, INACTIVITY_PENALTY, is_high_risk_move, STRATEGIES
 )
 
+def create_progress_bar(current, max_val, length=10, filled_emoji="🟩", empty_emoji="⬜"):
+    """Creates a text-based progress bar."""
+    if max_val <= 0: max_val = 1
+    percent = max(0.0, min(1.0, current / max_val))
+    filled_length = int(length * percent)
+    return filled_emoji * filled_length + empty_emoji * (length - filled_length)
+
 logger = logging.getLogger(__name__)
 
 # Approach Lock-up rules
@@ -143,33 +150,41 @@ class BattleRoundHandler:
         embed = discord.Embed(
             title="`🚨 PIN ATTEMPT! 🚨`",
             description=(
-                f"**{attacker.name}** is going for the pin on **{defender.name}**!\n\n"
-                f"**{attacker.user.mention}**, spam the `Cover` button!\n"
-                f"**{defender.user.mention}**, spam the `Kick Out` button to survive!"
+                f"### {attacker.name} is going for the pin on {defender.name}!\n\n"
+                f"**{attacker.user.mention}**\n👉 Spam the `Cover` button to secure the win!\n\n"
+                f"**{defender.user.mention}**\n👉 Spam the `Kick Out` button to escape!\n\n"
+                f"ℹ️ **How it works:**\n"
+                f"Spam your button as fast as you can! Higher stamina + more clicks = **VICTORY!**"
             ),
-            color=discord.Color.orange()
+            color=discord.Color.from_rgb(220, 20, 60)
         )
         
         class PinView(discord.ui.View):
-            def __init__(self, handler: 'BattleRoundHandler'):
+            def __init__(self, handler: 'BattleRoundHandler', attacker_id: int, defender_id: int):
                 super().__init__(timeout=5.0)
                 self.handler = handler
+                self.attacker_id = attacker_id
+                self.defender_id = defender_id
 
             @discord.ui.button(label="Cover", style=discord.ButtonStyle.green)
             async def cover_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-                if interaction.user.id == self.handler.fighter1.user.id or interaction.user.id == self.handler.fighter2.user.id:
+                if interaction.user.id == self.attacker_id:
                     self.handler.pin_attacker_inputs += 1
                     await interaction.response.defer()
+                else:
+                    await interaction.response.send_message("Only the attacker can cover!", ephemeral=True)
 
             @discord.ui.button(label="Kick Out", style=discord.ButtonStyle.red)
             async def kickout_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-                if interaction.user.id == self.handler.fighter1.user.id or interaction.user.id == self.handler.fighter2.user.id:
+                if interaction.user.id == self.defender_id:
                     self.handler.pin_defender_inputs += 1
                     await interaction.response.defer()
+                else:
+                    await interaction.response.send_message("Only the defender can kick out!", ephemeral=True)
 
-        view = PinView(self)
+        view = PinView(self, attacker.user.id, defender.user.id)
         msg = await self.ctx.followup.send(embed=embed, view=view)
-        await asyncio.sleep(5.0) # The mini-game duration
+        await asyncio.sleep(2.0)
 
         self.pin_mini_game_active = False
 
@@ -178,15 +193,15 @@ class BattleRoundHandler:
         defender_power = self.pin_defender_inputs + (defender.stamina / 10)
 
         if attacker_power > defender_power:
-            defender.health = 0 # Pin successful
+            defender.health = 0
             await msg.edit(content=f"**1... 2... 3! IT'S OVER!** {attacker.name} wins by pinfall!", view=None)
         else:
-            defender.health = 1 # Kick out successful
+            defender.health = 1
             await msg.edit(content=f"**A KICK OUT!** {defender.name} just barely escapes! The match continues!", view=None)
 
     async def run(self):
-        await self._setup_strategies() # New: Strategy selection phase
-        if self.inactivity_outcome: # Check if setup failed
+        await self._setup_strategies()
+        if self.inactivity_outcome:
             return
 
         await self.send_battle_start()
@@ -196,7 +211,7 @@ class BattleRoundHandler:
         while self.fighter1.health > 0 and self.fighter2.health > 0:
             if self.inactivity_outcome:
                 break
-            await self.battle_round_new(round_num) # MODIFIED: Using the new round logic
+            await self.battle_round_new(round_num)
             round_num += 1
             self.match.rounds = round_num - 1
 
@@ -229,42 +244,39 @@ class BattleRoundHandler:
     async def send_battle_start(self):
         embed = discord.Embed(
             title="`💥 BATTLE BEGIN! 💥`",
-            description=f"{self.user1.mention}'s **{self.fighter1.name}** vs {self.user2.mention}'s **{self.fighter2.name}**!",
-            color=discord.Color.red()
+            description=f"The bell rings! It's {self.user1.mention}'s **{self.fighter1.name}** vs {self.user2.mention}'s **{self.fighter2.name}**!",
+            color=discord.Color.dark_red()
         )
-        embed.add_field(
-            name="👥 Wrestler Info",
-            value=f"**{self.fighter1.name}**: {self.fighter1.card.get('style', 'Unknown')} {STYLE_EMOJIS.get(self.fighter1.card.get('style', ''), '')} | {TYPE_EMOJIS.get(self.fighter1.card.get('card_type', 'Base'), '🅑')}\n"
-                  f"**{self.fighter2.name}**: {self.fighter2.card.get('style', 'Unknown')} {STYLE_EMOJIS.get(self.fighter2.card.get('style', ''), '')} | {TYPE_EMOJIS.get(self.fighter2.card.get('card_type', 'Base'), '🅑')}",
-            inline=False
+        
+        # Fighter 1 Info
+        f1_info = (
+            f"**Style:** {self.fighter1.card.get('style', 'Unknown')} {STYLE_EMOJIS.get(self.fighter1.card.get('style', ''), '')}\n"
+            f"**Type:** {TYPE_EMOJIS.get(self.fighter1.card.get('card_type', 'Base'), '🅑')}\n"
+            f"**Weapon:** {self.fighter1.weapon['name']} {self.fighter1.weapon['emoji']}\n"
+            f"**Booster:** {self.fighter1.booster['name']} {self.fighter1.booster['emoji']}"
         )
-        embed.add_field(
-            name="⚔️ Weapons",
-            value=f"{self.fighter1.name}: {self.fighter1.weapon['name']} {self.fighter1.weapon['emoji']} ({self.fighter1.weapon['uses']} uses)\n"
-                  f"{self.fighter2.name}: {self.fighter2.weapon['name']} {self.fighter2.weapon['emoji']} ({self.fighter2.weapon['uses']} uses)",
-            inline=False
+        embed.add_field(name=f"🤼 {self.fighter1.name}", value=f1_info, inline=True)
+
+        # Fighter 2 Info
+        f2_info = (
+            f"**Style:** {self.fighter2.card.get('style', 'Unknown')} {STYLE_EMOJIS.get(self.fighter2.card.get('style', ''), '')}\n"
+            f"**Type:** {TYPE_EMOJIS.get(self.fighter2.card.get('card_type', 'Base'), '🅑')}\n"
+            f"**Weapon:** {self.fighter2.weapon['name']} {self.fighter2.weapon['emoji']}\n"
+            f"**Booster:** {self.fighter2.booster['name']} {self.fighter2.booster['emoji']}"
         )
-        embed.add_field(
-            name="🧪 Boosters",
-            value=f"{self.fighter1.name}: {self.fighter1.booster['name']} {self.fighter1.booster['emoji']}\n"
-                  f"{self.fighter2.name}: {self.fighter2.booster['name']} {self.fighter2.booster['emoji']}",
-            inline=False
-        )
-        embed.add_field(
-            name="🏟️ Environment",
-            value=f"{self.match.environment['name']} {self.match.environment['emoji']}\n"
-                  f"*{self.match.environment['effect'].replace('_', ' ').title()} Effect Active*",
-            inline=False
-        )
+        embed.add_field(name=f"🤼 {self.fighter2.name}", value=f2_info, inline=True)
+
+        # Environment
+        env_info = f"{self.match.environment['name']} {self.match.environment['emoji']}\n*{self.match.environment['effect'].replace('_', ' ').title()} Effect Active*"
+        embed.add_field(name="🏟️ Arena", value=env_info, inline=False)
         try:
             await self.ctx.followup.send(embed=embed)
         except Exception as e:
             logger.error(f"Failed to send battle start message: {e}")
 
     async def battle_round_new(self, round_num):
-        """The new, redesigned battle round logic based on GameplayLogic.txt."""
         try:
-            await self.ctx.followup.send(embed=self.status_embed_new(round_num)) # Use new status embed
+            await self.ctx.followup.send(embed=self.status_embed_new(round_num))
         except Exception:
             pass
 
@@ -281,11 +293,42 @@ class BattleRoundHandler:
         view1 = MoveSelectView(self.fighter1, self.fighter1.user.id)
         view2 = MoveSelectView(self.fighter2, self.fighter2.user.id)
 
-        # Helper to send DM and wait for view to complete
         async def send_and_wait(fighter, view):
             try:
+                # Aesthetic Embed Design
+                embed = discord.Embed(
+                    title=f"`⚔️ TACTICAL DECISION: ROUND {round_num}`",
+                    description="*The arena is loud. Your opponent is ready. Make your call.*",
+                    color=discord.Color.from_rgb(255, 215, 0) # Championship Gold
+                )
+                
+                # Visual Guide for Mechanics
+                embed.add_field(
+                    name="🔥 Strike", 
+                    value="> **Beats Grapple**\n> *Fast & Direct*", 
+                    inline=True
+                )
+                embed.add_field(
+                    name="🤼 Grapple", 
+                    value="> **Beats Rest**\n> *Powerful Throws*", 
+                    inline=True
+                )
+                embed.add_field(
+                    name="💤 Rest/Counter", 
+                    value="> **Beats Strike**\n> *Regain Energy*", 
+                    inline=True
+                )
+                
+                embed.add_field(
+                    name="🗣️ Taunt", 
+                    value="**Risk/Reward:** Gain Momentum if safe, take extra damage if hit.", 
+                    inline=False
+                )
+                
+                embed.set_footer(text="Select your approach below...")
+
                 try:
-                    msg = await fighter.user.send(f"**Round {round_num}** - Choose your move:", view=view)
+                    msg = await fighter.user.send(embed=embed, view=view)
                 except discord.Forbidden:
                     await self.ctx.channel.send(f"{fighter.user.mention}, I can't send you a DM to select a move. Please check your privacy settings.", ephemeral=True)
                     raise
@@ -360,12 +403,12 @@ class BattleRoundHandler:
                 if ok: booster_messages.append(msg)
 
         self.fighter1.current_approach = getattr(view1, 'selected_approach', None)
-        self.fighter1.push_the_pace = getattr(view1, 'push_the_pace', False)
+        self.fighter1.is_taunting = (self.fighter1.current_approach == "Taunt")
         self.fighter1.selected_finisher = getattr(view1, 'selected_finisher', False)
         self.fighter1.selected_move_index = getattr(view1, 'selected_move_index', -1)
 
         self.fighter2.current_approach = getattr(view2, 'selected_approach', None)
-        self.fighter2.push_the_pace = getattr(view2, 'push_the_pace', False)
+        self.fighter2.is_taunting = (self.fighter2.current_approach == "Taunt")
         self.fighter2.selected_finisher = getattr(view2, 'selected_finisher', False)
         self.fighter2.selected_move_index = getattr(view2, 'selected_move_index', -1)
 
@@ -534,10 +577,22 @@ class BattleRoundHandler:
                     attacker.adjust_momentum(strategy_details.get("high_risk_momentum", 0))
                     await self.ctx.followup.send(f"**{attacker.name}** (Daredevil) takes a high risk, gaining momentum but costing more stamina!")
 
-            if attacker.push_the_pace:
-                actual_stamina_cost += 5
-                attacker.adjust_momentum(1)
-                await self.ctx.followup.send(f"**{attacker.name}** pushes the pace, gaining momentum!")
+            # Taunt Logic
+            if attacker.is_taunting:
+                if defender.current_approach in ["Strike", "Grapple", "Finisher"]:
+                    # Punish the taunt!
+                    actual_stamina_cost = 0
+                    attacker.adjust_momentum(0)
+                    await self.ctx.followup.send(f"😲 **{attacker.name}** tries to taunt but gets caught off guard by **{defender.name}**! **CRITICAL MISTAKE!**")
+                    attacker.defense_modifier = 1.5
+                else:
+                    # Successful Taunt!
+                    actual_stamina_cost = 0
+                    attacker.adjust_momentum(1)
+                    attacker.crowd_excitement += 15
+                    attacker.recover_stamina()
+                    await self.ctx.followup.send(f"🗣️ **{attacker.name}** plays to the crowd! The fans are going wild! (+1 Momentum, +Stamina)")
+                    return
 
             attacker.stamina = max(0, attacker.stamina - actual_stamina_cost)
 
@@ -621,17 +676,38 @@ class BattleRoundHandler:
             pass
 
     def status_embed_new(self, r):
-        """New status embed including Momentum."""
-        e = discord.Embed(title=f"`ROUND {r} STATUS`", color=discord.Color.brand_green())
-        fighter1_status = f"`HP: {max(0, self.fighter1.health)}/{self.fighter1.max_health} | Stamina: {self.fighter1.stamina}/100 | Momentum: {self.fighter1.momentum}/5`"
-        fighter2_status = f"`HP: {max(0, self.fighter2.health)}/{self.fighter2.max_health} | Stamina: {self.fighter2.stamina}/100 | Momentum: {self.fighter2.momentum}/5`"
-        e.add_field(name=f"**{self.fighter1.name}** ({self.user1.display_name})", value=fighter1_status, inline=False)
-        e.add_field(name=f"**{self.fighter2.name}** ({self.user2.display_name})", value=fighter2_status, inline=False)
+        """New status embed including Momentum and Progress Bars."""
+        e = discord.Embed(title=f"🔔 **ROUND {r} STATUS**", color=discord.Color.brand_green())
+        
+        # Fighter 1 Status
+        hp_bar1 = create_progress_bar(max(0, self.fighter1.health), self.fighter1.max_health, length=8, filled_emoji="🟩", empty_emoji="⬛")
+        st_bar1 = create_progress_bar(self.fighter1.stamina, 100, length=8, filled_emoji="⚡", empty_emoji="⚫")
+        mom_bar1 = "🔥" * self.fighter1.momentum + "⚪" * (5 - self.fighter1.momentum)
+        
+        f1_val = (
+            f"**HP:** {hp_bar1} `{max(0, self.fighter1.health)}/{self.fighter1.max_health}`\n"
+            f"**STM:** {st_bar1} `{self.fighter1.stamina}/100`\n"
+            f"**MOM:** {mom_bar1}"
+        )
+        e.add_field(name=f"🔵 {self.fighter1.name}", value=f1_val, inline=True)
+
+        # Fighter 2 Status
+        hp_bar2 = create_progress_bar(max(0, self.fighter2.health), self.fighter2.max_health, length=8, filled_emoji="🟩", empty_emoji="⬛")
+        st_bar2 = create_progress_bar(self.fighter2.stamina, 100, length=8, filled_emoji="⚡", empty_emoji="⚫")
+        mom_bar2 = "🔥" * self.fighter2.momentum + "⚪" * (5 - self.fighter2.momentum)
+
+        f2_val = (
+            f"**HP:** {hp_bar2} `{max(0, self.fighter2.health)}/{self.fighter2.max_health}`\n"
+            f"**STM:** {st_bar2} `{self.fighter2.stamina}/100`\n"
+            f"**MOM:** {mom_bar2}"
+        )
+        e.add_field(name=f"🔴 {self.fighter2.name}", value=f2_val, inline=True)
+        
         e.set_footer(text=f"Strategy: {self.fighter1.match_strategy} vs {self.fighter2.match_strategy}")
         return e
 
     def result_embed(self, r, d1, d2, m1, m2, style_msg1, style_msg2, crit1, crit2, weapon1, weapon2, booster_messages, chain_m1, chain_d1, chain_crit1, chain_m2, chain_d2, chain_crit2, reflect1, reflect2, guard_used1, guard_used2, stam1_loss, stam2_loss, rec1, rec2, finisher1, finisher2): # type: ignore
-        e = discord.Embed(title=f"`ROUND {r} RESULTS`", color=discord.Color.blue())
+        e = discord.Embed(title=f"`🥊ROUND {r} RESULTS`", color=discord.Color.blue())
         
         p1_lockup_res = "loss"
         p2_lockup_res = "loss"
@@ -650,29 +726,44 @@ class BattleRoundHandler:
         s1 = self.commentary.get_move_commentary(self.fighter1, self.fighter2, m1, d1, crit1, p1_lockup_res)
         s2 = self.commentary.get_move_commentary(self.fighter2, self.fighter1, m2, d2, crit2, p2_lockup_res)
 
-        action_lines = [f"- {s1}", f"- {s2}"]
-
+        action_text = ""
+        
+        # Fighter 1 Action
+        prefix1 = "💥" if crit1 else "👊"
+        if finisher1: prefix1 = "☠️"
+        action_text += f"{prefix1} **{self.fighter1.name}**: {s1}\n"
         if chain_m1:
-            action_lines.append(f"- {self.commentary.get_move_commentary(self.fighter1, self.fighter2, chain_m1, chain_d1, chain_crit1, 'win', is_chain=True)}")
-        if chain_m2:
-            action_lines.append(f"- {self.commentary.get_move_commentary(self.fighter2, self.fighter1, chain_m2, chain_d2, chain_crit2, 'win', is_chain=True)}")
+            chain_s1 = self.commentary.get_move_commentary(self.fighter1, self.fighter2, chain_m1, chain_d1, chain_crit1, 'win', is_chain=True)
+            action_text += f"  ↪️ **CHAIN!** {chain_s1}\n"
 
-        actions_text = "```yaml\n" + "\n".join(action_lines) + "\n```"
-        e.add_field(name="`🎬 Actions`", value=actions_text, inline=False)
+        action_text += "\n"
+
+        # Fighter 2 Action
+        prefix2 = "💥" if crit2 else "👊"
+        if finisher2: prefix2 = "☠️"
+        action_text += f"{prefix2} **{self.fighter2.name}**: {s2}\n"
+        if chain_m2:
+            chain_s2 = self.commentary.get_move_commentary(self.fighter2, self.fighter1, chain_m2, chain_d2, chain_crit2, 'win', is_chain=True)
+            action_text += f"  ↪️ **CHAIN!** {chain_s2}\n"
+
+        e.description = action_text
 
         equipment_lines = []
         if weapon1: 
-            equipment_lines.append(f"⚔️ {self.fighter1.name} used a {self.fighter1.weapon['name']}!")
+            equipment_lines.append(f"⚔️ **{self.fighter1.name}** used {self.fighter1.weapon['name']}!")
         if weapon2: 
-            equipment_lines.append(f"⚔️ {self.fighter2.name} used a {self.fighter2.weapon['name']}!")
+            equipment_lines.append(f"⚔️ **{self.fighter2.name}** used {self.fighter2.weapon['name']}!")
         if booster_messages:
             for booster_msg in booster_messages:
                 formatted_msg = "🧪 " + booster_msg.replace("**", "")
                 equipment_lines.append(formatted_msg)
+        
         if equipment_lines:
-            equipment_text = "```yaml\n" + "\n".join([f"- {line}" for line in equipment_lines]) + "\n```"
-            e.add_field(name="`⚙️ Equipment Used`", value=equipment_text, inline=False)
+            e.add_field(name="⚙️ **Equipment & Boosters**", value="\n".join(equipment_lines), inline=False)
 
-        footer_text = f"Stamina: {self.fighter1.name} -{stam1_loss}, +{rec1} (Now: {self.fighter1.stamina}) | {self.fighter2.name} -{stam2_loss}, +{rec2} (Now: {self.fighter2.stamina})"
+        footer_text = (
+            f"{self.fighter1.name}: -{stam1_loss}/+{rec1} STM ({self.fighter1.stamina}) | "
+            f"{self.fighter2.name}: -{stam2_loss}/+{rec2} STM ({self.fighter2.stamina})"
+        )
         e.set_footer(text=footer_text)
         return e
