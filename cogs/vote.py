@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Optional, Set, cast
 from discord import app_commands
 import traceback
 from quart import Quart, request
+from hypercorn.asyncio import serve
+from hypercorn.config import Config
 import aiohttp
 import pytz
 import json
@@ -1262,13 +1264,17 @@ class VoteCog(commands.Cog):
             # Run the webhook server with error handling
             port = int(os.getenv('PORT', 8000))
             logger.info(f"Starting TopGG webhook server on port {port}")
-            
+
+            # Use Hypercorn for a more robust server
+            config = Config()
+            config.bind = [f"0.0.0.0:{port}"]
+
             try:
-                await app.run_task(host='0.0.0.0', port=port)
+                await serve(app, config)
             except Exception as e:
                 logger.error(f"Error starting webhook server: {e}")
                 logger.error(traceback.format_exc())
-                # Attempt to restart the server after a delay
+                # You might want to handle restarts more gracefully
                 await asyncio.sleep(5)
                 self.webhook_task = asyncio.create_task(self.run_webhook_server())
                 
