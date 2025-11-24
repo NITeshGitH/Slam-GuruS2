@@ -19,10 +19,10 @@ logger = logging.getLogger(__name__)
 COMMAND_COOLDOWN = 30
 
 LEAGUES = [
-    {"name": "Unranked", "min_trophies": 0, "max_trophies": 399, "icon_url": "https://i.imgur.com/vYvQhjC.png"},
-    {"name": "Bronze III", "min_trophies": 400, "max_trophies": 499, "icon_url": "https://i.imgur.com/6Jnkc43.png"},
-    {"name": "Bronze II", "min_trophies": 500, "max_trophies": 599, "icon_url": "https://i.imgur.com/6Jnkc43.png"},
-    {"name": "Bronze I", "min_trophies": 600, "max_trophies": 799, "icon_url": "https://i.imgur.com/6Jnkc43.png"},
+    {"name": "Unranked", "min_trophies": 0, "max_trophies": 399, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/UNRANKED.png"},
+    {"name": "Bronze III", "min_trophies": 400, "max_trophies": 499, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Bronze%20III.png"},
+    {"name": "Bronze II", "min_trophies": 500, "max_trophies": 599, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Bronze%20II.png"},
+    {"name": "Bronze I", "min_trophies": 600, "max_trophies": 799, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Bronze%20I.png"},
     {"name": "Silver III", "min_trophies": 800, "max_trophies": 999, "icon_url": "https://i.imgur.com/z22b5Vb.png"},
     {"name": "Silver II", "min_trophies": 1000, "max_trophies": 1199, "icon_url": "https://i.imgur.com/z22b5Vb.png"},
     {"name": "Silver I", "min_trophies": 1200, "max_trophies": 1399, "icon_url": "https://i.imgur.com/z22b5Vb.png"},
