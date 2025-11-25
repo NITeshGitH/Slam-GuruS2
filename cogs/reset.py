@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_BALANCE = 0
 DEFAULT_XP_STARS = 0
 COMMAND_COOLDOWN = 60
+SUPPORT_SERVER_LINK = "https://discord.gg/x7aBB57726"
 
 # Decorator for database operation retries
 def with_database_retry(max_retries=3, retry_delay=1.0):
@@ -124,10 +125,20 @@ class Reset(commands.Cog):
             success = await ResetDatabaseService.create_new_user(user_id)
             
             if success:
-                await interaction.response.send_message(
-                    "Your account has been created successfully!",
-                    ephemeral=True
+                embed = discord.Embed(
+                    title="`🎉 Welcome to Slam Guru! 🎉`",
+                    description="Your account has been created successfully! You're now ready to enter the ring!",
+                    color=discord.Color.gold()
                 )
+                embed.add_field(
+                    name="`🚀 Join our Community!`",
+                    value=f"Join the official [Slam Guru Server]({SUPPORT_SERVER_LINK}) for **Giveaways**, **Rewards**, and updates!",
+                    inline=False
+                )
+                embed.set_thumbnail(url=interaction.user.display_avatar.url)
+                embed.set_footer(text="Good luck, wrestler!")
+                
+                await interaction.response.send_message(embed=embed, ephemeral=True)
                 logger.info(f"New account created for user {user_id}")
             else:
                 await interaction.response.send_message(
