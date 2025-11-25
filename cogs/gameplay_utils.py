@@ -461,8 +461,16 @@ class MoveSelectView(View):
     def _setup_approach_buttons(self):
         self.clear_items()
         self.stage = "approach_selection"
-        self.add_item(Button(label="🔥 Strike", style=discord.ButtonStyle.red, custom_id="approach_Strike"))
-        self.add_item(Button(label="🤼 Grapple", style=discord.ButtonStyle.blurple, custom_id="approach_Grapple"))
+        
+        # Only show Strike/Grapple if the fighter has moves for them
+        has_strike = bool(self.fighter.get_moves_by_category("Strike"))
+        has_grapple = bool(self.fighter.get_moves_by_category("Grapple"))
+
+        if has_strike:
+            self.add_item(Button(label="🔥 Strike", style=discord.ButtonStyle.red, custom_id="approach_Strike"))
+        if has_grapple:
+            self.add_item(Button(label="🤼 Grapple", style=discord.ButtonStyle.blurple, custom_id="approach_Grapple"))
+            
         self.add_item(Button(label="💤 Rest/Counter", style=discord.ButtonStyle.green, custom_id="approach_Rest/Counter"))
         self.add_item(Button(label="🗣️ Taunt", style=discord.ButtonStyle.secondary, custom_id="approach_Taunt"))
         if self.fighter.momentum >= 5:
@@ -599,7 +607,7 @@ class MoveSelectView(View):
                 for item in self.children:
                     if isinstance(item, (discord.ui.Button, discord.ui.Select)):
                         item.disabled = True
-                await self.message.edit(content="*You took too long to select a move.*", view=self)
+                await self.message.edit(content="*You ran out of time! -25% HP Penalty applied.*", view=self)
         except Exception:
             pass
         finally:

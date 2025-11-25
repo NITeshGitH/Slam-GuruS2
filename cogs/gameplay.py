@@ -309,6 +309,18 @@ class GamePlay(commands.Cog):
                             value="Winner declared due to opponent's absence from combat.",
                             inline=False
                         )
+                        await GameplayDatabaseService.update_battle_stats(
+                            str(winner_user.id), True, 3000
+                        )
+                        await GameplayDatabaseService.update_battle_stats(
+                            str(loser_user.id), False, 0
+                        )
+
+                        inactivity_embed.add_field(
+                            name="Rewards",
+                            value=f"• {winner_user.mention}: +3,000 coins\n• {loser_user.mention}: +0 coins",
+                            inline=False
+                        )
                     else:
                         inactivity_embed.description = (
                             "**Match Canceled**\n\n"
@@ -429,7 +441,6 @@ class GamePlay(commands.Cog):
                 # Create final result embed
                 final_embed = discord.Embed(
                     title="`🏆 MATCH RESULTS 🏆`",
-                    # Corrected winner/loser logic for description
                     description=f"{winner.mention}'s `{winner_card['player_name']}` emerges victorious! 🎊\n"
                     f"*An absolutely spectacular display of wrestling prowess!*",
                     color=discord.Color.gold()
@@ -437,16 +448,13 @@ class GamePlay(commands.Cog):
 
                 final_embed.add_field(
                     name="🎯 Victory Condition",
-                    value=win_reason,
+                    value=f"`{win_reason}`",
                     inline=False
                 )
 
                 # Add detailed rewards breakdown
-                rewards_text = f"**{winner.mention}** received:\n"
-                rewards_text += f"• **Total Reward**: {total_winner_reward:,} <:wcoin:1345744175068352543>\n\n"
-                
-                rewards_text += f"**{loser.mention}** received:\n"
-                rewards_text += f"• **Total Reward**: {total_loser_reward:,} <:wcoin:1345744175068352543>"
+                rewards_text = f"• {winner.mention}: {total_winner_reward:,} <:wcoin:1345744175068352543>\n"
+                rewards_text += f"• {loser.mention}: {total_loser_reward:,} <:wcoin:1345744175068352543>"
 
                 final_embed.add_field(
                     name="💰 Rewards Breakdown",
@@ -456,32 +464,35 @@ class GamePlay(commands.Cog):
 
                 final_embed.add_field(
                     name="🔥 Win Streak",
-                    value=f"{winner.mention} is on a **{winner_streak}** win streak!",
+                    value=f"{winner.mention} is on a `{winner_streak}` win streak!",
                     inline=False
                 )
 
                 # Add battle statistics
                 rounds_fought = max(handler.fighter1.rounds_fought, handler.fighter2.rounds_fought)
-                battle_stats = f"**Rounds Fought**: {rounds_fought}\n"
-                battle_stats += f"**Final HP**: {challenger_card['player_name']}: {max(0, challenger_final_hp)}/1000 | {opponent_card['player_name']}: {max(0, opponent_final_hp)}/1000\n"
                 
+                stats_lines = [
+                    f"Rounds Fought: {rounds_fought}",
+                    f"Final HP: {challenger_card['player_name']} ({max(0, challenger_final_hp)}) | {opponent_card['player_name']} ({max(0, opponent_final_hp)})"
+                ]
+
                 # Add weapon and booster usage info
                 equipment_used = []
                 if handler.fighter1.weapon['uses'] < 3:
-                    equipment_used.append(f"⚔️ {handler.fighter1.name} used {handler.fighter1.weapon['name']}")
+                    equipment_used.append(f"{handler.fighter1.name} used {handler.fighter1.weapon['name']}")
                 if handler.fighter2.weapon['uses'] < 3:
-                    equipment_used.append(f"⚔️ {handler.fighter2.name} used {handler.fighter2.weapon['name']}")
+                    equipment_used.append(f"{handler.fighter2.name} used {handler.fighter2.weapon['name']}")
                 if handler.fighter1.booster_used:
-                    equipment_used.append(f"🧪 {handler.fighter1.name} used {handler.fighter1.booster['name']}")
+                    equipment_used.append(f"{handler.fighter1.name} used {handler.fighter1.booster['name']}")
                 if handler.fighter2.booster_used:
-                    equipment_used.append(f"🧪 {handler.fighter2.name} used {handler.fighter2.booster['name']}")
+                    equipment_used.append(f"{handler.fighter2.name} used {handler.fighter2.booster['name']}")
 
                 if equipment_used:
-                    battle_stats += f"**Equipment Used**: " + ",\n".join(equipment_used)
+                    stats_lines.append("Equipment Used: " + ", ".join(equipment_used))
 
                 final_embed.add_field(
                     name="📊 Battle Statistics",
-                    value=battle_stats,
+                    value="```\n" + "\n".join(stats_lines) + "\n```",
                     inline=False
                 )
 
@@ -508,7 +519,7 @@ class GamePlay(commands.Cog):
                 logger.error(f"Error updating battle stats: {e}")
                 logger.error(traceback.format_exc())
                 error_embed = discord.Embed(
-                    title="⚠️ Reward Error",
+                    title="`⚠️ Reward Error`",
                     description="There was an error awarding prizes. Please contact an administrator.",
                     color=discord.Color.red()
                 )
@@ -573,7 +584,7 @@ class GamePlay(commands.Cog):
                 try:
                     await interaction.followup.send("An error occurred while fetching your battle statistics.", ephemeral=True)
                 except:
-                    pass  # Last resort if all else fails
+                    pass
 
     @app_commands.command(name="battle-guide", description="Learn how to win battles with our guide on the momentum system.")
     @check_maintenance()
