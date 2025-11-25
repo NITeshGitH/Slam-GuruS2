@@ -13,7 +13,8 @@ from typing import Optional, Union
 logger = logging.getLogger(__name__)
 
 from .gameplay_utils import (
-    ConfirmBattleView, CardSelectView, OpenChallengeView, STYLE_EMOJIS, Fighter
+    ConfirmBattleView, CardSelectView, OpenChallengeView, STYLE_EMOJIS, Fighter,
+    WIN_REWARD, LOSS_REWARD
 )
 from .gameplay_1v1 import BattleRoundHandler
 from .gameplay_royal import BattleRoyalHandler
@@ -277,11 +278,8 @@ class GamePlay(commands.Cog):
 
     def _calculate_rewards(self):
         """Calculates fixed base rewards for the winner and loser."""
-        base_winner_reward = 3000
-        base_loser_reward = 500
-        
         # Return fixed rewards and an empty bonus dictionary
-        return base_winner_reward, base_loser_reward, {}
+        return WIN_REWARD, LOSS_REWARD, {}
 
     async def handle_battle_results(self, interaction, challenger_card, opponent_card, challenger_id, opponent_id, handler):
         """Handle battle results and award prizes"""
@@ -403,9 +401,6 @@ class GamePlay(commands.Cog):
             # Calculate rewards using the helper method
             loser_card = opponent_card if is_challenger_winner else challenger_card
             total_winner_reward, total_loser_reward, _ = self._calculate_rewards()
-
-            base_winner_reward = 3000  # For display
-            base_loser_reward = 500   # For display
 
             # Update database with results
             try:

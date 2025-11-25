@@ -194,10 +194,19 @@ class BattleRoundHandler:
                 self.handler = handler
                 self.attacker_id = attacker_id
                 self.defender_id = defender_id
+                self.last_click = {}
 
             @discord.ui.button(label="Cover", style=discord.ButtonStyle.green)
             async def cover_button(self, interaction: discord.Interaction, button: discord.ui.Button):
                 if interaction.user.id == self.attacker_id:
+                    # Rate Limit: Max 10 clicks per second (approx)
+                    now = asyncio.get_event_loop().time()
+                    last = self.last_click.get(interaction.user.id, 0)
+                    if now - last < 0.1: 
+                        await interaction.response.defer()
+                        return
+                    self.last_click[interaction.user.id] = now
+                    
                     self.handler.pin_attacker_inputs += 1
                     await interaction.response.defer()
                 else:
@@ -206,6 +215,14 @@ class BattleRoundHandler:
             @discord.ui.button(label="Kick Out", style=discord.ButtonStyle.red)
             async def kickout_button(self, interaction: discord.Interaction, button: discord.ui.Button):
                 if interaction.user.id == self.defender_id:
+                    # Rate Limit
+                    now = asyncio.get_event_loop().time()
+                    last = self.last_click.get(interaction.user.id, 0)
+                    if now - last < 0.1: 
+                        await interaction.response.defer()
+                        return
+                    self.last_click[interaction.user.id] = now
+
                     self.handler.pin_defender_inputs += 1
                     await interaction.response.defer()
                 else:
@@ -262,6 +279,23 @@ class BattleRoundHandler:
             await self.battle_round_new(round_num)
             round_num += 1
             self.match.rounds = round_num - 1
+
+        # Determine Winner
+        winner = None
+        loser = None
+        if self.fighter1.health > 0 and self.fighter2.health <= 0:
+            winner = self.fighter1
+            loser = self.fighter2
+        elif self.fighter2.health > 0 and self.fighter1.health <= 0:
+            winner = self.fighter2
+            loser = self.fighter1
+        elif self.fighter1.health <= 0 and self.fighter2.health <= 0:
+            # Double KO / Draw
+            await self._send_channel_message(embed=discord.Embed(title="💀 DOUBLE KO!", description="Both fighters have fallen! It's a DRAW!", color=discord.Color.dark_grey()))
+            return
+
+        if winner and loser:
+            pass # Rewards are handled in gameplay.py
 
         await self.send_battle_end_dms()
 
@@ -389,8 +423,9 @@ class BattleRoundHandler:
         )
 
         # 3. Process results, starting with AFK checks
-        p1_timed_out = view1.selected_move_index == -1
-        p2_timed_out = view2.selected_move_index == -1
+        # A player is timed out if the view explicitly timed out
+        p1_timed_out = view1.timed_out
+        p2_timed_out = view2.timed_out
 
         if p1_timed_out: self.fighter1.afk_counter += 1
         else: self.fighter1.afk_counter = 0
@@ -602,17 +637,26 @@ class BattleRoundHandler:
         elif lockup_winner == self.fighter2:
             attack_order = [(self.fighter2, self.fighter1), (self.fighter1, self.fighter2)]
         else:
+            # Randomize order on collision or neutral lockup
             attack_order = [(self.fighter1, self.fighter2), (self.fighter2, self.fighter1)]
+            random.shuffle(attack_order)
 
         for attacker, defender in attack_order:
             if attacker.health <= 0 or defender.health <= 0: continue
 
             selected_move_idx = attacker.selected_move_index
-            if selected_move_idx == -1: continue
+            
+            # Allow Taunt to proceed even with index -1
+            if selected_move_idx == -1 and attacker.current_approach != "Taunt": continue
             if selected_move_idx == "tag": continue
 
             moves_list = attacker.card.get("moves", [])
-            move_data = moves_list[selected_move_idx] if isinstance(selected_move_idx, int) and 0 <= selected_move_idx < len(moves_list) else {"name": "Inactive"}
+            
+            if attacker.current_approach == "Taunt":
+                move_data = {"name": "Taunt", "category": "Taunt", "stamina_cost": 0}
+            else:
+                move_data = moves_list[selected_move_idx] if isinstance(selected_move_idx, int) and 0 <= selected_move_idx < len(moves_list) else {"name": "Inactive"}
+            
             move = move_data.get("name", "")
 
             base_stamina_loss_for_move = random.randint(8, 15)

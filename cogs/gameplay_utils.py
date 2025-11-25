@@ -18,6 +18,9 @@ CARD_SELECT_TIMEOUT = 60.0
 INITIAL_MOVE_TIMEOUT = float(os.getenv("INITIAL_MOVE_TIMEOUT", "60.0"))
 MAX_WARNINGS_PER_ROUND = int(os.getenv("MAX_WARNINGS_PER_ROUND", "2"))
 INACTIVITY_PENALTY = int(os.getenv("INACTIVITY_PENALTY", "5000"))
+WIN_REWARD = 3000
+LOSS_REWARD = 500
+
 
 # Style advantages mapping
 STYLE_ADVANTAGE = {
@@ -455,6 +458,7 @@ class MoveSelectView(View):
         self.selected_move_index: Union[int, str] = -1
         self.push_the_pace: bool = False
         self.selected_finisher: bool = False
+        self.timed_out: bool = False
 
         self._setup_approach_buttons()
 
@@ -585,23 +589,22 @@ class MoveSelectView(View):
         else:
             self.selected_move_index = int(custom_id.split("_")[1])
 
-        # Disable all buttons after selection
         for item in self.children:
             if isinstance(item, (discord.ui.Button, discord.ui.Select)):
                 item.disabled = True
         
-        # Edit the original message to show selection and disable buttons
         try:
             if not interaction.response.is_done():
                 await interaction.response.edit_message(content="✅ **Move Locked In!** Waiting for other players...", view=self)
             else:
                 await interaction.edit_original_response(content="✅ **Move Locked In!** Waiting for other players...", view=self)
         except discord.HTTPException:
-            pass # Message might have been deleted or edited by another part of the code
+            pass
 
-        self.stop() # Stop the view
+        self.stop()
     
     async def on_timeout(self):
+        self.timed_out = True
         try:
             if self.message:
                 for item in self.children:
@@ -645,7 +648,6 @@ class TeamSetupView(View):
             self.add_item(confirm_button)
     
     async def order_callback(self, interaction: discord.Interaction):
-        # Safely access interaction data to prevent type errors
         data = interaction.data
         if not data or not isinstance(data, dict):
             return
@@ -677,7 +679,6 @@ class TeamSetupView(View):
                 item.disabled = True
         
         await interaction.response.edit_message(content=f"**{self.team_name} order is set!**", view=self)
-
 
 class ConfirmBattleView(View):
     """A view for confirming a battle challenge."""
@@ -764,7 +765,6 @@ class CardSelectView(View):
             await interaction.response.send_message("This selection isn't for you!", ephemeral=True)
             return
         
-        # Safely access interaction data to prevent type errors
         data = interaction.data
         if not data or not isinstance(data, dict):
             return
@@ -865,16 +865,16 @@ class Fighter:
         self.special_moves_left = 2
         self.rounds_fought = 0
         self.crowd_excitement = 0
-        self.momentum = 0 # New: Momentum score from 0-5
+        self.momentum = 0
         self.guard_cooldown_remaining = 0
         self.is_guarding = False
         self.afk_counter = 0
-        self.match_strategy: Optional[str] = None # New: Chosen match strategy
+        self.match_strategy: Optional[str] = None
 
-        self.current_approach: Optional[str] = None # New: Chosen approach for the current round
-        self.is_taunting: bool = False # New: Whether player chose to taunt
-        self.selected_finisher: bool = False # New: Whether player chose to go for finisher
-        self.selected_move_index: Union[int, str] = -1 # New: Index of the selected move
+        self.current_approach: Optional[str] = None
+        self.is_taunting: bool = False
+        self.selected_finisher: bool = False
+        self.selected_move_index: Union[int, str] = -1
     def get_moves_by_category(self, category: str) -> List[dict]:
         """Returns a list of moves belonging to a specific category."""
         categorized_moves = []
@@ -886,15 +886,12 @@ class Fighter:
     def recover_stamina(self):
         base_recovery = random.randint(3, 6)
         
-        # Strategy-based recovery bonuses
         if self.match_strategy == "Aggressor":
-            base_recovery += 2  # More aggressive recovery
+            base_recovery += 2
         
-        # Approach-based recovery
         if self.current_approach == "Rest/Counter":
-            base_recovery += random.randint(3, 6)  # More significant bonus
+            base_recovery += random.randint(3, 6)
         
-        # Momentum-based recovery (high momentum wrestlers recover better)
         base_recovery += (self.momentum // 2)
         
         self.stamina = min(100, self.stamina + base_recovery)
@@ -911,36 +908,24 @@ class Fighter:
     def penalize_for_inactivity(self):
         self.momentum = max(-5, self.momentum - 2)
         self.crowd_excitement = max(0, self.crowd_excitement - 20)
-        # New: Inactivity also costs stamina
         self.stamina = max(0, self.stamina - random.randint(10, 20))
 
-    # The attack method will be significantly simplified as much logic moves to battle_round_new
-
     def attack(self, move_index: int, move_data: dict, opponent: "Fighter", environment: dict, is_guarded: bool = False, damage_scale: float = 1.0) -> Tuple[int, bool, bool, int, bool]:
-        """
-        Calculates the raw damage of a single move.
-        Momentum, OVR, and Stamina cost modifiers are applied externally in the battle loop.
-        Returns: (damage, is_critical, weapon_used, reflected_damage, is_finisher)
-        """
         if move_data.get("name", "").lower() == "inactive":
             return 0, False, False, 0, False
 
-        # --- Base Damage Calculation ---
         total_attributes = sum(self.card.get(attr, 0) for attr in ["pow", "tgh", "spd", "cha"])
         move_power_ranges = {0: (10, 16), 1: (12, 18), 2: (14, 20), 3: (16, 22), 4: (24, 32)}
         min_power, max_power = move_power_ranges.get(move_index, (14, 20))
         base_damage = int(total_attributes * random.uniform(min_power, max_power) / 100)
-
-        # --- Finisher & Weapon Modifiers ---
         is_finisher = False
         finisher_mod = 1.0
         if move_index == 4 and self.crowd_excitement >= 100:
             is_finisher = True
-            finisher_mod = 1.5  # 50% damage boost for a finisher
-            self.crowd_excitement = 0  # Reset excitement after finisher
+            finisher_mod = 1.5
+            self.crowd_excitement = 0
 
         weapon_damage, weapon_used = 0, False
-        # Weapon use is now a 25% chance to add bonus damage
         if self.weapon["uses"] > 0 and random.random() < 0.25:
             weapon_range = self.weapon["damage"]
             weapon_damage = random.randint(*weapon_range)
@@ -949,16 +934,12 @@ class Fighter:
             self.weapon["uses"] -= 1
             weapon_used = True
         
-        # --- Critical Hit Calculation ---
         crit_chance = self.critical_chance + (0.05 if self.stamina >= 80 else 0) + (0.07 if move_index == 4 else 0)
         critical = random.random() < crit_chance
         crit_mod = 1.15 if critical else 1.0
-
-        # --- Final Damage Calculation ---
         total_damage = int((base_damage + weapon_damage) * self.damage_boost * finisher_mod * crit_mod * damage_scale)
         total_damage = int(total_damage * opponent.defense_modifier)
 
-        # --- Guard/Reflection Logic ---
         reflected_damage = 0
         if is_guarded:
             if random.random() < 0.7:
