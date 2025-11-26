@@ -19,11 +19,19 @@ A feature-rich Discord bot for wrestling fans that allows users to collect wrest
 - `/ping` - Check the bot's connection performance.
 - `/privacy` - Displays the bot's Privacy Policy.
 
-### Economy & Profile
-- `/profile [user]` - View your or another user's profile.
-- `/balance [user]` - Check your or another user's coin balance.
-- `/daily` - Claim your daily rewards and maintain your streak.
+### Economy
+- `/balance [user]` - Check your or another user's coin and XP Star balance.
 - `/claim` - Claim a random wrestler card every hour.
+- `/daily` - Claim your daily rewards (coins & XP).
+- `/weekly` - Claim your free weekly superstar card.
+- `/monthly` - Claim your free monthly superstar card.
+- `/buy <player>` - Buy a wrestler card from the market.
+- `/sell <name>` - Sell one of your wrestler cards.
+- `/multisell` - Sell a range of cards by their ID.
+- `/pack` - Buy a standard card pack using XP Stars.
+
+### Profile
+- `/profile [user]` - View your or another user's profile.
 - `/cooldowns` - Check your command cooldowns.
 - `/news [user]` - View a user's recent activity feed.
 - `/results [user]` - Check a user's last 5 battle results.
@@ -31,18 +39,13 @@ A feature-rich Discord bot for wrestling fans that allows users to collect wrest
 
 ### Card Management
 - `/stars` - View your card collection.
-- `/select` - Select up to 3 cards for your active battle team.
+- `/select` - Select cards for your active battle team.
 - `/team [user]` - View a user's selected team.
 - `/train` - Train a card to learn new moves.
-- `/buy <player>` - Buy a wrestler card from the market.
-- `/sell <name>` - Sell one of your wrestler cards.
-- `/multisell` - Sell a range of cards by their ID.
-- `/pack` - Buy a standard card pack using XP Stars.
 
 ### Battle System
 - `/battle [opponent]` - Challenge a user to a 1v1 match.
 - `/ring` - Compete in a solo PvE match to earn trophies and climb leagues.
-- `/battle-2v2 <team_members>` - Start a 2v2 tag team battle.
 - `/battle-stats` - View your personal battle statistics.
 - `/battle-guide` - Learn about the battle system, styles, and rewards.
 
@@ -52,6 +55,8 @@ A feature-rich Discord bot for wrestling fans that allows users to collect wrest
 - `/leaderboard team` - View the top 10 most valuable teams.
 - `/leaderboard atlas` - View the top 10 Atlas game champions.
 - `/leaderboard trophies` - View the top 10 players by Ring Match trophies.
+- `/leaderboard trivia` - View the top 10 trivia masters.
+- `/leaderboard-vote` - View the top voters leaderboard.
 
 ### Games
 - `/atlas start` - Start a game of wrestler Atlas.
@@ -60,6 +65,7 @@ A feature-rich Discord bot for wrestling fans that allows users to collect wrest
 - `/atlas status` - Check the status of the current game.
 - `/atlas history` - See wrestlers used in the current game.
 - `/atlas stats [user]` - Check a user's Atlas game statistics.
+- `/atlas help` - Explains the rules of the Atlas game.
 - `/trivia` - Start a wrestling trivia question for coins.
 - `/slots <bet>` - Play the slots machine (bet from 1 to 3,000).
 - `/spin` - Spin the wheel for daily rewards.
@@ -67,9 +73,6 @@ A feature-rich Discord bot for wrestling fans that allows users to collect wrest
 ### Admin Commands
 - `/maintenance enable` - Enable maintenance mode.
 - `/maintenance disable` - Disable maintenance mode.
-- `/maintenance status` - Check maintenance status and active games.
-- `/add <user> <balance> [xp_star]` - Add balance or XP stars to a user.
-- `/minus <user> <balance> [xp_star]` - Subtract balance or XP stars from a user.
 
 ## Installation
 
