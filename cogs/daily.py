@@ -218,9 +218,8 @@ class StreakBonusView(View):
             if success:
                 self.claimed = True
                 # Edit the original message to remove the view and show the final state.
-                if interaction.message:
-                    await interaction.message.edit(content=f"{interaction.user.mention} has claimed **{self.card['player_name']}**!", view=None)
-                    logger.info(f"User {user_id} claimed streak bonus card {self.card['player_name']}")
+                await interaction.edit_original_response(content=f"{interaction.user.mention} has claimed **{self.card['player_name']}**!", view=None)
+                logger.info(f"User {user_id} claimed streak bonus card {self.card['player_name']}")
                 # Log the claim action
                 await log_claim_action(user_id, f"Claimed card: {self.card['player_name']}")
             else:
@@ -301,10 +300,9 @@ class StreakBonusView(View):
             
             if success:
                 self.sold = True
-                if interaction.message:
-                    # Edit the original message to show the final state
-                    await interaction.message.edit(content=f"{interaction.user.mention} has decided to sell **{self.card['player_name']}** for {selling_price:,} <:wcoin:1345744175068352543>.", view=None)
-                    logger.info(f"User {user_id} sold streak bonus card {self.card['player_name']}")
+                # Edit the original message to show the final state
+                await interaction.edit_original_response(content=f"{interaction.user.mention} has decided to sell **{self.card['player_name']}** for {selling_price:,} <:wcoin:1345744175068352543>.", view=None)
+                logger.info(f"User {user_id} sold streak bonus card {self.card['player_name']}")
                 await log_claim_action(user_id, f"Sold card drop '{self.card['player_name']}'")
             else:
                 await interaction.followup.send(
@@ -381,10 +379,9 @@ class StreakBonusView(View):
 
             if isinstance(result, UpdateResult) and result.modified_count > 0:
                 self.claimed = True
-                if interaction.message:
-                    # Edit the original message to show the final state
-                    await interaction.message.edit(content=f"{interaction.user.mention} has replaced **{replaced_player_name}** with **{self.card['player_name']}**.", view=None)
-                    logger.info(f"User {user_id} replaced {replaced_player_name} (ID: {card_id_to_replace}) with {self.card['player_name']}")
+                # Edit the original message to show the final state
+                await interaction.edit_original_response(content=f"{interaction.user.mention} has replaced **{replaced_player_name}** with **{self.card['player_name']}**.", view=None)
+                logger.info(f"User {user_id} replaced {replaced_player_name} (ID: {card_id_to_replace}) with {self.card['player_name']}")
                 # Log the replace action
                 await log_claim_action(user_id, f"Replaced '{replaced_player_name}' with '{self.card['player_name']}'")
 
