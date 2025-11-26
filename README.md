@@ -120,9 +120,11 @@ python main.py
 ## Database Structure
 
 The bot uses MongoDB with the following main collections:
-- `users` - User profiles, balances, and statistics
-- `cards` - Card information and attributes
-- `selected_cards` - User's active team selections
+- `users` - Stores user profiles, balances, statistics, and team selections.
+- `cards` - Contains all wrestler card information and attributes.
+- `bans` - Manages user bans from the bot.
+- `maintenance` - Handles the bot's maintenance mode status.
+- `bot_status` - Tracks overall bot status and statistics.
 
 ## UPDATES
 
