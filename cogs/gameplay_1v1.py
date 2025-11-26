@@ -187,6 +187,7 @@ class BattleRoundHandler:
             ),
             color=discord.Color.from_rgb(220, 20, 60)
         )
+        embed.set_footer(text="You have 45 seconds! SPAM THOSE BUTTONS!")
         
         class PinView(discord.ui.View):
             def __init__(self, handler: 'BattleRoundHandler', attacker_id: int, defender_id: int):
@@ -229,8 +230,9 @@ class BattleRoundHandler:
                     await interaction.response.send_message("Only the defender can kick out!", ephemeral=True)
 
         view = PinView(self, attacker.user.id, defender.user.id)
-        msg = await self._send_channel_message(embed=embed, view=view)
-        await asyncio.sleep(2.0)
+        ping_msg = f"{attacker.user.mention} {defender.user.mention}"
+        msg = await self._send_channel_message(content=ping_msg, embed=embed, view=view)
+        await asyncio.sleep(45.0)
 
         self.pin_mini_game_active = False
 

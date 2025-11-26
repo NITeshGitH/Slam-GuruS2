@@ -316,7 +316,7 @@ class GamePlay(commands.Cog):
 
                         inactivity_embed.add_field(
                             name="Rewards",
-                            value=f"• {winner_user.mention}: +3,000 coins\n• {loser_user.mention}: +0 coins",
+                            value=f"• {winner_user.mention}: +3,000 <:wcoin:1345744175068352543>\n• {loser_user.mention}: +0 <:wcoin:1345744175068352543>",
                             inline=False
                         )
                     else:
@@ -442,7 +442,7 @@ class GamePlay(commands.Cog):
                 )
 
                 final_embed.add_field(
-                    name="🎯 Victory Condition",
+                    name="`🎯 Victory Condition`",
                     value=f"`{win_reason}`",
                     inline=False
                 )
@@ -452,13 +452,13 @@ class GamePlay(commands.Cog):
                 rewards_text += f"• {loser.mention}: {total_loser_reward:,} <:wcoin:1345744175068352543>"
 
                 final_embed.add_field(
-                    name="💰 Rewards Breakdown",
+                    name="`💰 Rewards Breakdown`",
                     value=rewards_text,
                     inline=False
                 )
 
                 final_embed.add_field(
-                    name="🔥 Win Streak",
+                    name="`🔥 Win Streak`",
                     value=f"{winner.mention} is on a `{winner_streak}` win streak!",
                     inline=False
                 )
@@ -466,10 +466,7 @@ class GamePlay(commands.Cog):
                 # Add battle statistics
                 rounds_fought = max(handler.fighter1.rounds_fought, handler.fighter2.rounds_fought)
                 
-                stats_lines = [
-                    f"Rounds Fought: {rounds_fought}",
-                    f"Final HP: {challenger_card['player_name']} ({max(0, challenger_final_hp)}) | {opponent_card['player_name']} ({max(0, opponent_final_hp)})"
-                ]
+                stats_lines = []
 
                 # Add weapon and booster usage info
                 equipment_used = []
@@ -483,10 +480,10 @@ class GamePlay(commands.Cog):
                     equipment_used.append(f"{handler.fighter2.name} used {handler.fighter2.booster['name']}")
 
                 if equipment_used:
-                    stats_lines.append("Equipment Used: " + ", ".join(equipment_used))
+                    stats_lines.append("Equipment Used:" + "\n".join(equipment_used))
 
                 final_embed.add_field(
-                    name="📊 Battle Statistics",
+                    name="`📊 Battle Statistics`",
                     value="```\n" + "\n".join(stats_lines) + "\n```",
                     inline=False
                 )

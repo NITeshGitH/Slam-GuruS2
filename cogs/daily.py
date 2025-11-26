@@ -30,6 +30,7 @@ WEEKLY_COOLDOWN_DAYS = 7
 MONTHLY_COOLDOWN_DAYS = 30
 WEEKLY_REWARD_OVR = 85
 MONTHLY_REWARD_OVR = 87
+SUPPORT_SERVER_LINK = "https://discord.gg/x7aBB57726"
 
 def create_card_dict(base_card, card_id, level):
     """Creates a new card dictionary."""
@@ -641,7 +642,7 @@ class Daily(commands.Cog):
                 # Regular daily rewards without streak bonus
                 daily_embed = discord.Embed(
                     title="`✅ Daily Rewards Claimed!`",
-                    description=f"You have successfully claimed your daily rewards. **{streak_message}**",
+                    description=f"You have successfully claimed your daily rewards. **{streak_message}**\n\nWant more rewards? Join the [Support Server]({SUPPORT_SERVER_LINK})!",
                     color=discord.Color.green()
                 )
                 daily_embed.add_field(
