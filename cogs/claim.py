@@ -493,21 +493,19 @@ class Claim(commands.Cog):
         self.cache_duration = timedelta(hours=1)
 
     def get_drop_rate(self, ovr):
-        """Determine the drop rate based on OVR. Return 0 for cards above 85 OVR to prevent them from dropping."""
         if 50 <= ovr <= 60:
-            return 0.1
+            return 0.01
         elif 61 <= ovr <= 69:
-            return 0.1
+            return 0.01
         elif 70 <= ovr <= 75:
             return 0.3
         elif 76 <= ovr <= 79:
             return 0.4
         elif 80 <= ovr <= 82:
-            return 0.09
+            return 0.19
         elif 83 <= ovr <= 85:
-            return 0.01
+            return 0.09
         else:
-            # Return 0 for any card outside our desired range (below 50 or above 85)
             return 0
 
     async def fetch_cards_from_db(self):
