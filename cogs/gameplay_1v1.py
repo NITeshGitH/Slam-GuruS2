@@ -472,15 +472,6 @@ class BattleRoundHandler:
             try: await self._send_channel_message(embed=discord.Embed(description=f"⚠️ **{self.fighter2.user.mention}** ran out of time! **-25% HP Penalty** applied!", color=discord.Color.red()))
             except: pass
         
-        booster_messages = []
-        if round_num in (2, 3):
-            if not self.fighter1.booster_used:
-                msg, ok = self.fighter1.use_booster()
-                if ok: booster_messages.append(msg)
-            if not self.fighter2.booster_used:
-                msg, ok = self.fighter2.use_booster()
-                if ok: booster_messages.append(msg)
-
         self.fighter1.current_approach = getattr(view1, 'selected_approach', None)
         self.fighter1.is_taunting = (self.fighter1.current_approach == "Taunt")
         self.fighter1.selected_finisher = getattr(view1, 'selected_finisher', False)
