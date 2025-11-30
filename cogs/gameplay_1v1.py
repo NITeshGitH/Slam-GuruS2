@@ -80,6 +80,47 @@ class GameplayDatabaseService:
         )
 
 
+class PinView(discord.ui.View):
+    def __init__(self, handler: 'BattleRoundHandler', attacker_id: int, defender_id: int):
+        super().__init__(timeout=60.0)
+        self.handler = handler
+        self.attacker_id = attacker_id
+        self.defender_id = defender_id
+        self.last_click = {}
+
+    @discord.ui.button(label="Cover", style=discord.ButtonStyle.green)
+    async def cover_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id == self.attacker_id:
+            # Rate Limit: Max 10 clicks per second (approx)
+            now = asyncio.get_event_loop().time()
+            last = self.last_click.get(interaction.user.id, 0)
+            if now - last < 0.1: 
+                await interaction.response.defer()
+                return
+            self.last_click[interaction.user.id] = now
+            
+            self.handler.pin_attacker_inputs += 1
+            await interaction.response.defer()
+        else:
+            await interaction.response.send_message("Only the attacker can cover!", ephemeral=True)
+
+    @discord.ui.button(label="Kick Out", style=discord.ButtonStyle.red)
+    async def kickout_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id == self.defender_id:
+            # Rate Limit
+            now = asyncio.get_event_loop().time()
+            last = self.last_click.get(interaction.user.id, 0)
+            if now - last < 0.1: 
+                await interaction.response.defer()
+                return
+            self.last_click[interaction.user.id] = now
+
+            self.handler.pin_defender_inputs += 1
+            await interaction.response.defer()
+        else:
+            await interaction.response.send_message("Only the defender can kick out!", ephemeral=True)
+
+
 class BattleRoundHandler:
     def __init__(self, bot, interaction, user1, user2, card1, card2, match_type="1v1"):
         self.bot = bot
@@ -189,46 +230,6 @@ class BattleRoundHandler:
         )
         embed.set_footer(text="You have 45 seconds! SPAM THOSE BUTTONS!")
         
-        class PinView(discord.ui.View):
-            def __init__(self, handler: 'BattleRoundHandler', attacker_id: int, defender_id: int):
-                super().__init__(timeout=5.0)
-                self.handler = handler
-                self.attacker_id = attacker_id
-                self.defender_id = defender_id
-                self.last_click = {}
-
-            @discord.ui.button(label="Cover", style=discord.ButtonStyle.green)
-            async def cover_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-                if interaction.user.id == self.attacker_id:
-                    # Rate Limit: Max 10 clicks per second (approx)
-                    now = asyncio.get_event_loop().time()
-                    last = self.last_click.get(interaction.user.id, 0)
-                    if now - last < 0.1: 
-                        await interaction.response.defer()
-                        return
-                    self.last_click[interaction.user.id] = now
-                    
-                    self.handler.pin_attacker_inputs += 1
-                    await interaction.response.defer()
-                else:
-                    await interaction.response.send_message("Only the attacker can cover!", ephemeral=True)
-
-            @discord.ui.button(label="Kick Out", style=discord.ButtonStyle.red)
-            async def kickout_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-                if interaction.user.id == self.defender_id:
-                    # Rate Limit
-                    now = asyncio.get_event_loop().time()
-                    last = self.last_click.get(interaction.user.id, 0)
-                    if now - last < 0.1: 
-                        await interaction.response.defer()
-                        return
-                    self.last_click[interaction.user.id] = now
-
-                    self.handler.pin_defender_inputs += 1
-                    await interaction.response.defer()
-                else:
-                    await interaction.response.send_message("Only the defender can kick out!", ephemeral=True)
-
         view = PinView(self, attacker.user.id, defender.user.id)
         ping_msg = f"{attacker.user.mention} {defender.user.mention}"
         msg = await self._send_channel_message(content=ping_msg, embed=embed, view=view)
@@ -245,9 +246,16 @@ class BattleRoundHandler:
             if msg:
                 await msg.edit(content=f"**1... 2... 3! IT'S OVER!** {attacker.name} wins by pinfall!", view=None)
         else:
-            defender.health = 1
+            # Kickout Logic
+            penalty = int(defender.health * 0.10)
+            defender.health = max(1, defender.health - penalty)
+            
+            # Reset Momentum
+            attacker.momentum = 1
+            defender.momentum = 1
+            
             if msg:
-                await msg.edit(content=f"**A KICK OUT!** {defender.name} just barely escapes! The match continues!", view=None)
+                await msg.edit(content=f"**A KICK OUT!** {defender.name} just barely escapes! The match continues! (-{penalty} HP)", view=None)
         
         # Show status after pin attempt
         status_title = "`🔔 FINAL STATUS`" if defender.health <= 0 else f"`🔔 MATCH CONTINUES`"
@@ -484,11 +492,29 @@ class BattleRoundHandler:
 
         # 4. Resolve the round
         if self.fighter1.momentum >= 5 and self.fighter1.selected_finisher:
+            # Execute Finisher Move First
+            finisher_move = self.fighter1.card.get("moves", [])[4]
+            f_damage, f_crit, _, _, _ = self.fighter1.attack(4, finisher_move, self.fighter2, self.match.environment, is_guarded=False)
+            self.fighter2.health -= f_damage
+            
+            # Show Finisher Embed
+            action_desc = self.commentary.get_move_commentary(self.fighter1, self.fighter2, finisher_move, f_damage, f_crit, "win")
+            await self._send_channel_message(embed=discord.Embed(description=f"💥 {action_desc}", color=discord.Color.dark_red()))
+            
             await self._send_channel_message(embed=discord.Embed(description=f"💥 **{self.fighter1.name}** goes for the finish!", color=discord.Color.dark_red()))
             await self._run_pin_mini_game(self.fighter1, self.fighter2)
             return
 
         if self.fighter2.momentum >= 5 and self.fighter2.selected_finisher:
+            # Execute Finisher Move First
+            finisher_move = self.fighter2.card.get("moves", [])[4]
+            f_damage, f_crit, _, _, _ = self.fighter2.attack(4, finisher_move, self.fighter1, self.match.environment, is_guarded=False)
+            self.fighter1.health -= f_damage
+            
+            # Show Finisher Embed
+            action_desc = self.commentary.get_move_commentary(self.fighter2, self.fighter1, finisher_move, f_damage, f_crit, "win")
+            await self._send_channel_message(embed=discord.Embed(description=f"💥 {action_desc}", color=discord.Color.dark_red()))
+
             await self._send_channel_message(embed=discord.Embed(description=f"💥 **{self.fighter2.name}** goes for the finish!", color=discord.Color.dark_red()))
             await self._run_pin_mini_game(self.fighter2, self.fighter1)
             return
