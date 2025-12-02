@@ -2464,4 +2464,21 @@ WRESTLER_MOVES = {
             {"name": "Dreamland Driver", "description": "Top rope diving DDT with theatrical sleepy setup.", "category": "Grapple"}
         ]
     },
+    "Ric Flair": {
+        "30": [
+            {"name": "Eye Poke", "description": "A blatant poke to the opponent's eyes, a classic dirty tactic.", "category": "Strike"}
+        ],
+        "45": [
+            {"name": "Inverted Atomic Drop", "description": "Lifts the opponent and drops them crotch-first onto his knee.", "category": "Grapple"}
+        ],
+        "60": [
+            {"name": "Knee Drop", "description": "A deliberate knee drop onto a downed opponent, often targeting a limb.", "category": "Strike"}
+        ],
+        "80": [
+            {"name": "Knife-Edge Chops", "description": "A series of brutal chops to the chest, punctuated by a loud 'Wooo!'.", "category": "Strike"}
+        ],
+        "100": [
+            {"name": "Figure-Four Leglock", "description": "A legendary submission hold that applies immense pressure to the opponent's legs.", "category": "Grapple"}
+        ]
+    },
 } 
