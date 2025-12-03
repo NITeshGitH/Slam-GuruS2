@@ -445,10 +445,15 @@ class Ring(commands.Cog):
                 handler
             )
 
-            is_win = handler.fighter1.health > 0 and handler.fighter2.health <= 0
+            if handler.fighter1.health > 0 and handler.fighter2.health <= 0:
+                is_win = True
+            elif handler.fighter2.health > 0 and handler.fighter1.health <= 0:
+                is_win = False
+            else:
+                is_win = handler.fighter1.health > handler.fighter2.health
             trophy_change = self.calculate_trophy_change(is_win, user_card['ovr'], opponent_card['ovr'])
 
-            current_trophies = user_data.get("trophies", 400) if isinstance(user_data, dict) else 400 # Default to 400 for new players
+            current_trophies = user_data.get("trophies", 400) if isinstance(user_data, dict) else 400
             old_league_info = get_league_info(current_trophies)
 
             new_trophies = max(0, current_trophies + trophy_change)
