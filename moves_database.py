@@ -2481,4 +2481,21 @@ WRESTLER_MOVES = {
             {"name": "Figure-Four Leglock", "description": "A legendary submission hold that applies immense pressure to the opponent's legs.", "category": "Grapple"}
         ]
     },
+    "Jay White": {
+        "30": [
+            {"name": "European Uppercut", "description": "Precise uppercut targeting opponent's jaw with technical precision.", "category": "Strike"}
+        ],
+        "45": [
+            {"name": "Snap Suplex", "description": "Quick and efficient suplex executed with perfect form.", "category": "Grapple"}
+        ],
+        "60": [
+            {"name": "Bladebuster", "description": "Saito suplex that drops opponent on the back of their head.", "category": "Grapple"}
+        ],
+        "80": [
+            {"name": "Kiwi Krusher", "description": "Inverted suplex slam that plants opponent face-first into the mat.", "category": "Grapple"}
+        ],
+        "100": [
+            {"name": "Blade Runner", "description": "Sleeper suplex transitioned into a devastating brainbuster, the signature finisher of the Switchblade.", "category": "Grapple"}
+        ]
+    },
 } 

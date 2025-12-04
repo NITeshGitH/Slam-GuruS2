@@ -559,7 +559,7 @@ class Daily(commands.Cog):
                 if selected_card:
                     daily_embed = discord.Embed(
                         title="`✅ Daily Rewards Claimed!`",
-                        description=f"You have successfully claimed your daily rewards. **{streak_message}**",
+                        description=f"You have successfully claimed your daily rewards.\n{streak_message}\n\nWant more rewards? Join the [Support Server]({SUPPORT_SERVER_LINK})!",
                         color=discord.Color.green()
                     )
                     daily_embed.add_field(
@@ -625,7 +625,7 @@ class Daily(commands.Cog):
                     # Fallback if card selection fails
                     daily_embed = discord.Embed(
                         title="`✅ Daily Rewards Claimed!`",
-                        description=f"You have claimed your daily rewards. **{streak_message}**\n\n`🎁 STREAK BONUS! 🎁`\nYou've reached a 7-day streak, but there was an issue with your card reward. Please contact an administrator.",
+                        description=f"You have claimed your daily rewards. {streak_message}\n\n`🎁 STREAK BONUS! 🎁`\nYou've reached a 7-day streak, but there was an issue with your card reward. Please contact an administrator.\n\nWant more rewards? Join the [Support Server]({SUPPORT_SERVER_LINK})!",
                         color=discord.Color.green()
                     )
                     daily_embed.add_field(name="`🎁 Rewards Gained`", value=f"**Coins**: +{DAILY_REWARD_COINS:,}\n**XP**: +{DAILY_REWARD_XP}", inline=True)
@@ -639,7 +639,7 @@ class Daily(commands.Cog):
                 # Regular daily rewards without streak bonus
                 daily_embed = discord.Embed(
                     title="`✅ Daily Rewards Claimed!`",
-                    description=f"You have successfully claimed your daily rewards. **{streak_message}**\n\nWant more rewards? Join the [Support Server]({SUPPORT_SERVER_LINK})!",
+                    description=f"You have successfully claimed your daily rewards.\n{streak_message}\n\nWant more rewards? Join the [Support Server]({SUPPORT_SERVER_LINK})!",
                     color=discord.Color.green()
                 )
                 daily_embed.add_field(
