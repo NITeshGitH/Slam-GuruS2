@@ -31,6 +31,7 @@ class WweBot(commands.Bot):
         )
         self.activity_task: asyncio.Task | None = None
         self.maintenance_mode = False
+        self.is_first_ready = True
         self.tree.interaction_check = self.global_ban_check
         self.tree.on_error = self.on_app_command_error
     
@@ -94,6 +95,10 @@ class WweBot(commands.Bot):
 
         if self.activity_task is None or self.activity_task.done():
             self.activity_task = asyncio.create_task(self._rotate_activity())
+        
+        if self.is_first_ready:
+            await self.announce_restart()
+            self.is_first_ready = False
 
     async def on_app_command_error(self, interaction: discord.Interaction, error: discord.app_commands.AppCommandError):
         """A global error handler for all application commands."""
@@ -133,6 +138,40 @@ class WweBot(commands.Bot):
         except asyncio.CancelledError:
             await self.change_presence(activity=None)
             raise
+
+    async def announce_restart(self):
+        """Announces in each server that the bot has restarted."""
+        logger.info("Announcing bot restart to all guilds...")
+        announcement_embed = discord.Embed(
+            title="🔥 Slam Guru is Back Online! 🔥",
+            description="I'm back from a quick break and ready for action. Let the battles begin!",
+            color=discord.Color.gold()
+        )
+        if self.user and self.user.avatar:
+            announcement_embed.set_thumbnail(url=self.user.avatar.url)
+        
+        announcement_embed.set_footer(text="Thanks for your patience, wrestler!")
+
+        for guild in self.guilds:
+            channel_to_send = None
+            # Prefer system channel if it's available and we can send messages
+            if guild.system_channel and guild.system_channel.permissions_for(guild.me).send_messages:
+                channel_to_send = guild.system_channel
+            else:
+                # Otherwise, find the first text channel we can write in
+                for channel in guild.text_channels:
+                    if channel.permissions_for(guild.me).send_messages:
+                        channel_to_send = channel
+                        break
+            
+            if channel_to_send:
+                try:
+                    await channel_to_send.send(embed=announcement_embed)
+                    logger.info(f"Sent restart announcement to '{guild.name}' in channel '#{channel_to_send.name}'.")
+                except (discord.Forbidden, discord.HTTPException) as e:
+                    logger.warning(f"Could not send restart announcement to '{guild.name}': {e}")
+            else:
+                logger.warning(f"No suitable channel found to send restart announcement in '{guild.name}'.")
 
 bot = WweBot()
 
