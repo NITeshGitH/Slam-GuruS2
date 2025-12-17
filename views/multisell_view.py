@@ -170,9 +170,6 @@ class ConfirmMultisellView(View):
                 if isinstance(item, Button):
                     item.disabled = True
             await interaction.response.edit_message(view=self)
-
-            # Defer the response to avoid timeouts during DB operations
-            await interaction.response.defer(thinking=True)
                 
             # Execute the sale
             result = await MultisellDatabaseService.sell_cards_in_range(
