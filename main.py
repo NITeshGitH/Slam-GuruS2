@@ -140,38 +140,117 @@ class WweBot(commands.Bot):
             raise
 
     async def announce_restart(self):
-        """Announces in each server that the bot has restarted."""
-        logger.info("Announcing bot restart to all guilds...")
+        """Announces in each server that the bot has restarted, only if it was down for a significant time."""
+        from datetime import datetime, timezone, timedelta
+        from bot_grace_utils import (
+            get_shutdown_time, 
+            get_last_announcement_time, 
+            record_announcement_time,
+            format_downtime
+        )
+        
+        logger.info("Evaluating whether to announce bot restart...")
+        
+        # Get the last shutdown time and last announcement time
+        shutdown_time = await get_shutdown_time()
+        last_announcement = await get_last_announcement_time()
+        current_time = datetime.now(timezone.utc)
+        
+        # Calculate downtime
+        if shutdown_time:
+            downtime_duration = current_time - shutdown_time
+        else:
+            # If no shutdown time recorded, assume this is first boot or long downtime
+            downtime_duration = timedelta(minutes=10)  # Default to significant downtime
+            logger.info("No shutdown time found - assuming fresh start or long downtime")
+        
+        # Minimum downtime threshold (5 minutes)
+        min_downtime = timedelta(minutes=5)
+        
+        # Check if we should announce
+        if downtime_duration < min_downtime:
+            logger.info(f"Downtime was only {format_downtime(downtime_duration)} - skipping announcement (minimum: 5 minutes)")
+            return
+        
+        # Check if we announced recently (within last 10 minutes) to prevent spam
+        if last_announcement:
+            time_since_last_announcement = current_time - last_announcement
+            if time_since_last_announcement < timedelta(minutes=10):
+                logger.info(f"Last announcement was {format_downtime(time_since_last_announcement)} ago - skipping to prevent spam")
+                return
+        
+        logger.info(f"Bot was offline for {format_downtime(downtime_duration)} - proceeding with announcement")
+        
+        # Create announcement embed with downtime information
         announcement_embed = discord.Embed(
             title="🔥 Slam Guru is Back Online! 🔥",
             description="I'm back from a quick break and ready for action. Let the battles begin!",
             color=discord.Color.gold()
         )
+        
         if self.user and self.user.avatar:
             announcement_embed.set_thumbnail(url=self.user.avatar.url)
         
-        announcement_embed.set_footer(text="Thanks for your patience, wrestler!")
+        # Add downtime information
+        if downtime_duration < timedelta(hours=1):
+            downtime_text = f"Downtime: {format_downtime(downtime_duration)}"
+        else:
+            downtime_text = f"Downtime: {format_downtime(downtime_duration)}\nThanks for your patience!"
+        
+        announcement_embed.add_field(
+            name="⏱️ Service Update",
+            value=downtime_text,
+            inline=False
+        )
+        
+        announcement_embed.set_footer(text="All systems operational • Ready to wrestle!")
+        
+        # Track successful and failed announcements
+        successful_announcements = 0
+        failed_announcements = 0
 
         for guild in self.guilds:
             channel_to_send = None
-            # Prefer system channel if it's available and we can send messages
-            if guild.system_channel and guild.system_channel.permissions_for(guild.me).send_messages:
+            # Prefer system channel if it's available, public, and we can send messages
+            if (guild.system_channel 
+                and isinstance(guild.system_channel, discord.TextChannel)
+                and not guild.system_channel.is_news()
+                and guild.system_channel.permissions_for(guild.me).send_messages):
                 channel_to_send = guild.system_channel
             else:
-                # Otherwise, find the first text channel we can write in
+                # Otherwise, find the first public text channel we can write in
                 for channel in guild.text_channels:
-                    if channel.permissions_for(guild.me).send_messages:
+                    # Only use regular public text channels (not threads, news channels, or private channels)
+                    if (isinstance(channel, discord.TextChannel)
+                        and not channel.is_news()
+                        and channel.permissions_for(guild.me).send_messages
+                        and channel.permissions_for(guild.default_role).view_channel):
                         channel_to_send = channel
                         break
             
             if channel_to_send:
                 try:
                     await channel_to_send.send(embed=announcement_embed)
-                    logger.info(f"Sent restart announcement to '{guild.name}' in channel '#{channel_to_send.name}'.")
+                    successful_announcements += 1
+                    logger.debug(f"Sent restart announcement to '{guild.name}' in channel '#{channel_to_send.name}'.")
                 except (discord.Forbidden, discord.HTTPException) as e:
+                    failed_announcements += 1
                     logger.warning(f"Could not send restart announcement to '{guild.name}': {e}")
             else:
-                logger.warning(f"No suitable channel found to send restart announcement in '{guild.name}'.")
+                failed_announcements += 1
+                logger.warning(f"No suitable public channel found to send restart announcement in '{guild.name}'.")
+        
+        # Record this announcement time
+        await record_announcement_time()
+        
+        # Log summary
+        logger.info(
+            f"Restart announcement complete: "
+            f"{successful_announcements} successful, "
+            f"{failed_announcements} failed/skipped out of {len(self.guilds)} guilds"
+        )
+
+
 
 bot = WweBot()
 
@@ -185,6 +264,10 @@ async def main():
             await bot.start(TOKEN)
         except Exception as e:
             logger.error(f"Error starting bot: {e}")
+        finally:
+            from bot_grace_utils import record_shutdown_time
+            await record_shutdown_time()
+            logger.info("Bot shutdown complete.")
 
 if __name__ == "__main__":
     asyncio.run(main())
