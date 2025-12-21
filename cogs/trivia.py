@@ -168,6 +168,10 @@ class Trivia(commands.Cog):
     @check_maintenance()
     async def trivia(self, interaction: discord.Interaction):
         """Starts a trivia game in the channel."""
+        # Guild-only check - silently ignore DM usage
+        if not interaction.guild:
+            return
+        
         if not interaction.channel_id:
             await interaction.response.send_message("This command can only be used in a channel.", ephemeral=True)
             logger.warning("Trivia command used in a context without a channel_id.")

@@ -220,6 +220,10 @@ class GamePlay(commands.Cog):
     @app_commands.command(name="battle", description="Challenge another player or create an open challenge")
     @check_maintenance()
     async def battle(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
+        # Guild-only check - silently ignore DM usage
+        if not interaction.guild:
+            return
+        
         try:
             if interaction.channel_id in self.active_battles:
                 await interaction.response.send_message("There's already a battle in progress in this channel!", ephemeral=True)

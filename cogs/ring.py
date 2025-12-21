@@ -239,6 +239,10 @@ class Ring(commands.Cog):
     @app_commands.command(name="ring", description="Enter the ring for a solo PvE match to earn trophies and climb the leagues.")
     @check_maintenance()
     async def ring(self, interaction: discord.Interaction):
+        # Guild-only check - silently ignore DM usage
+        if not interaction.guild:
+            return
+        
         await interaction.response.defer(thinking=True)
         user_id = str(interaction.user.id)
 

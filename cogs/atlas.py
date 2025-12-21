@@ -171,6 +171,10 @@ class Atlas(commands.Cog):
     @atlas_group.command(name="start", description="Start a game of wrestler Atlas!")
     @check_maintenance()
     async def atlas_start(self, interaction: discord.Interaction):
+        # Guild-only check - silently ignore DM usage
+        if not interaction.guild:
+            return
+        
         if not interaction.channel_id:
             await interaction.response.send_message("This command can only be used in a channel.", ephemeral=True)
             logger.warning("Atlas command used in a context without a channel_id.")
@@ -292,6 +296,10 @@ class Atlas(commands.Cog):
 
     @atlas_group.command(name="leave", description="Leave the current Atlas game.")
     async def leave(self, interaction: discord.Interaction):
+        # Guild-only check - silently ignore DM usage
+        if not interaction.guild:
+            return
+        
         if not interaction.channel_id:
             return await interaction.response.send_message("This command cannot be used in this context.", ephemeral=True)
 
@@ -324,6 +332,10 @@ class Atlas(commands.Cog):
 
     @atlas_group.command(name="end", description="Force end the current game (Host Only).")
     async def end(self, interaction: discord.Interaction):
+        # Guild-only check - silently ignore DM usage
+        if not interaction.guild:
+            return
+        
         if not interaction.channel_id:
             return await interaction.response.send_message("This command cannot be used in this context.", ephemeral=True)
 
@@ -338,6 +350,10 @@ class Atlas(commands.Cog):
 
     @atlas_group.command(name="status", description="Shows the status of the current game.")
     async def status(self, interaction: discord.Interaction):
+        # Guild-only check - silently ignore DM usage
+        if not interaction.guild:
+            return
+        
         if not interaction.channel_id:
             return await interaction.response.send_message("This command cannot be used in this context.", ephemeral=True)
 
@@ -365,6 +381,10 @@ class Atlas(commands.Cog):
 
     @atlas_group.command(name="history", description="Shows the wrestlers used in the current game.")
     async def history(self, interaction: discord.Interaction):
+        # Guild-only check - silently ignore DM usage
+        if not interaction.guild:
+            return
+        
         if not interaction.channel_id:
             return await interaction.response.send_message("This command cannot be used in this context.", ephemeral=True)
 
