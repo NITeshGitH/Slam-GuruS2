@@ -21,11 +21,8 @@ async def webhook_handler(request, bot):
                 logger.warning(f"Unauthorized webhook attempt from {request.remote}")
                 return web.Response(status=401, text="Unauthorized")
         
-        # Parse JSON payload
+        # Parse JSON payload and dispatch event
         data = await request.json()
-        logger.info(f"Received webhook: {data}")
-        
-        # Dispatch the vote event to the bot
         bot.dispatch('dbl_vote', data)
         
         return web.Response(status=200, text="OK")

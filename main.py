@@ -120,9 +120,7 @@ class WweBot(commands.Bot):
         if self.activity_task is None or self.activity_task.done():
             self.activity_task = asyncio.create_task(self._rotate_activity())
         
-        if self.is_first_ready:
-            await self.announce_restart()
-            self.is_first_ready = False
+        self.is_first_ready = False
 
     async def on_app_command_error(self, interaction: discord.Interaction, error: discord.app_commands.AppCommandError):
         """A global error handler for all application commands."""
@@ -162,119 +160,72 @@ class WweBot(commands.Bot):
         except asyncio.CancelledError:
             await self.change_presence(activity=None)
             raise
-
-    async def announce_restart(self):
-        """Announces in each server that the bot has restarted, only if it was down for a significant time."""
-        from datetime import datetime, timezone, timedelta
-        from bot_grace_utils import (
-            get_shutdown_time, 
-            get_last_announcement_time, 
-            record_announcement_time,
-            format_downtime
-        )
-        
-        logger.info("Evaluating whether to announce bot restart...")
-        
-        # Get the last shutdown time and last announcement time
-        shutdown_time = await get_shutdown_time()
-        last_announcement = await get_last_announcement_time()
-        current_time = datetime.now(timezone.utc)
-        
-        # Calculate downtime
-        if shutdown_time:
-            downtime_duration = current_time - shutdown_time
-        else:
-            # If no shutdown time recorded, assume this is first boot or long downtime
-            downtime_duration = timedelta(minutes=10)  # Default to significant downtime
-            logger.info("No shutdown time found - assuming fresh start or long downtime")
-        
-        # Minimum downtime threshold (5 minutes)
-        min_downtime = timedelta(minutes=5)
-        
-        # Check if we should announce
-        if downtime_duration < min_downtime:
-            logger.info(f"Downtime was only {format_downtime(downtime_duration)} - skipping announcement (minimum: 5 minutes)")
-            return
-        
-        # Check if we announced recently (within last 10 minutes) to prevent spam
-        if last_announcement:
-            time_since_last_announcement = current_time - last_announcement
-            if time_since_last_announcement < timedelta(minutes=10):
-                logger.info(f"Last announcement was {format_downtime(time_since_last_announcement)} ago - skipping to prevent spam")
-                return
-        
-        logger.info(f"Bot was offline for {format_downtime(downtime_duration)} - proceeding with announcement")
-        
-        # Create announcement embed with downtime information
-        announcement_embed = discord.Embed(
-            title="🔥 Slam Guru is Back Online! 🔥",
-            description="I'm back from a quick break and ready for action. Let the battles begin!",
-            color=discord.Color.gold()
-        )
-        
-        if self.user and self.user.avatar:
-            announcement_embed.set_thumbnail(url=self.user.avatar.url)
-        
-        # Add downtime information
-        if downtime_duration < timedelta(hours=1):
-            downtime_text = f"Downtime: {format_downtime(downtime_duration)}"
-        else:
-            downtime_text = f"Downtime: {format_downtime(downtime_duration)}\nThanks for your patience!"
-        
-        announcement_embed.add_field(
-            name="⏱️ Service Update",
-            value=downtime_text,
-            inline=False
-        )
-        
-        announcement_embed.set_footer(text="All systems operational • Ready to wrestle!")
-        
-        # Track successful and failed announcements
-        successful_announcements = 0
-        failed_announcements = 0
-
-        for guild in self.guilds:
-            channel_to_send = None
-            # Prefer system channel if it's available, public, and we can send messages
-            if (guild.system_channel 
-                and isinstance(guild.system_channel, discord.TextChannel)
-                and not guild.system_channel.is_news()
-                and guild.system_channel.permissions_for(guild.me).send_messages):
-                channel_to_send = guild.system_channel
-            else:
-                # Otherwise, find the first public text channel we can write in
-                for channel in guild.text_channels:
-                    # Only use regular public text channels (not threads, news channels, or private channels)
-                    if (isinstance(channel, discord.TextChannel)
-                        and not channel.is_news()
-                        and channel.permissions_for(guild.me).send_messages
-                        and channel.permissions_for(guild.default_role).view_channel):
-                        channel_to_send = channel
-                        break
+    
+    async def on_guild_join(self, guild: discord.Guild):
+        """Called when the bot joins a new server"""
+        try:
+            logger.info("=" * 60)
+            logger.info("🎉 BOT INSTALLED TO NEW SERVER")
+            logger.info(f"Server Name: {guild.name}")
+            logger.info(f"Server ID: {guild.id}")
+            logger.info(f"Owner: {guild.owner.name if guild.owner else 'Unknown'} (ID: {guild.owner_id})")
+            logger.info(f"Member Count: {guild.member_count}")
+            logger.info(f"Total Servers: {len(self.guilds)}")
+            logger.info("=" * 60)
             
-            if channel_to_send:
-                try:
-                    await channel_to_send.send(embed=announcement_embed)
-                    successful_announcements += 1
-                    logger.debug(f"Sent restart announcement to '{guild.name}' in channel '#{channel_to_send.name}'.")
-                except (discord.Forbidden, discord.HTTPException) as e:
-                    failed_announcements += 1
-                    logger.warning(f"Could not send restart announcement to '{guild.name}': {e}")
-            else:
-                failed_announcements += 1
-                logger.warning(f"No suitable public channel found to send restart announcement in '{guild.name}'.")
-        
-        # Record this announcement time
-        await record_announcement_time()
-        
-        # Log summary
-        logger.info(
-            f"Restart announcement complete: "
-            f"{successful_announcements} successful, "
-            f"{failed_announcements} failed/skipped out of {len(self.guilds)} guilds"
-        )
-
-
+            # Optional: Send notification to a webhook
+            webhook_url = os.getenv('SERVER_TRACKING_WEBHOOK')
+            if webhook_url:
+                import aiohttp
+                embed = {
+                    "embeds": [{
+                        "title": "🎉 Bot Added to New Server",
+                        "color": 0x00ff00,
+                        "fields": [
+                            {"name": "Server", "value": f"{guild.name} ({guild.id})", "inline": False},
+                            {"name": "Owner", "value": f"{guild.owner.name if guild.owner else 'Unknown'} ({guild.owner_id})", "inline": False},
+                            {"name": "Members", "value": str(guild.member_count), "inline": True},
+                            {"name": "Total Servers", "value": str(len(self.guilds)), "inline": True}
+                        ]
+                    }]
+                }
+                async with aiohttp.ClientSession() as session:
+                    await session.post(webhook_url, json=embed)
+        except Exception as e:
+            logger.error(f"Error in on_guild_join: {e}")
+    
+    async def on_guild_remove(self, guild: discord.Guild):
+        """Called when the bot is removed from a server"""
+        try:
+            logger.info("=" * 60)
+            logger.info("⚠️ BOT REMOVED FROM SERVER")
+            logger.info(f"Server Name: {guild.name}")
+            logger.info(f"Server ID: {guild.id}")
+            logger.info(f"Owner: {guild.owner.name if guild.owner else 'Unknown'} (ID: {guild.owner_id})")
+            logger.info(f"Member Count: {guild.member_count}")
+            logger.info(f"Remaining Servers: {len(self.guilds)}")
+            logger.info("=" * 60)
+            
+            # Optional: Send notification to a webhook
+            webhook_url = os.getenv('SERVER_TRACKING_WEBHOOK')
+            if webhook_url:
+                import aiohttp
+                embed = {
+                    "embeds": [{
+                        "title": "⚠️ Bot Removed from Server",
+                        "color": 0xff0000,
+                        "fields": [
+                            {"name": "Server", "value": f"{guild.name} ({guild.id})", "inline": False},
+                            {"name": "Owner", "value": f"{guild.owner.name if guild.owner else 'Unknown'} ({guild.owner_id})", "inline": False},
+                            {"name": "Members", "value": str(guild.member_count), "inline": True},
+                            {"name": "Remaining Servers", "value": str(len(self.guilds)), "inline": True}
+                        ]
+                    }]
+                }
+                async with aiohttp.ClientSession() as session:
+                    await session.post(webhook_url, json=embed)
+        except Exception as e:
+            logger.error(f"Error in on_guild_remove: {e}")
 
 bot = WweBot()
 

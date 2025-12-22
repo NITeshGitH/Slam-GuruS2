@@ -53,8 +53,20 @@ class Ping(commands.Cog):
             # --- Gather Bot Statistics ---
             uptime = self.get_uptime()
             memory_usage = psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024)  # in MB
-            server_count = len(self.bot.guilds)
-            user_count = sum(guild.member_count or 0 for guild in self.bot.guilds)
+            
+            # Get accurate server count from Top.gg API
+            server_count = len(self.bot.guilds)  # Fallback
+            try:
+                if hasattr(self.bot, 'dblclient') and self.bot.dblclient: # type: ignore
+                    bot_stats = await self.bot.dblclient.get_bot_info() # type: ignore
+                    if bot_stats and hasattr(bot_stats, 'server_count'):
+                        server_count = bot_stats.server_count
+                        logger.debug(f"Using Top.gg server count: {server_count}")
+            except Exception as e:
+                logger.debug(f"Could not fetch Top.gg stats, using local count: {e}")
+            
+            # Count actual bot users from database
+            user_count = await db.users.count_documents({}) # type: ignore
             card_count = await db.cards.count_documents({}) # type: ignore
 
             bot_name = self.bot.user.name if self.bot.user else "Bot"
