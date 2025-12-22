@@ -8,9 +8,6 @@ import os
 from typing import Any, Dict, List, Optional, Set, cast
 from discord import app_commands
 import traceback
-from quart import Quart, request
-from hypercorn.asyncio import serve
-from hypercorn.config import Config
 import aiohttp
 import pytz
 import json
@@ -21,6 +18,7 @@ from bot_grace_utils import get_restart_time
 from db import db
 from discord.ui import Button, Select, View
 from utils import synchronize_selected_cards
+import topgg
 
 # Configure logging
 logging.basicConfig(
@@ -28,9 +26,10 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger('vote_cog')
-# Get webhook password from environment variable
-WEBHOOK_PASSWORD = os.getenv('TOPGG_WEBHOOK_PASSWORD')
-WEBHOOK_PATH = os.getenv('TOPGG_WEBHOOK_PATH', '/webhook')
+
+TOPGG_TOKEN = os.getenv('TOPGG_TOKEN')
+TOPGG_WEBHOOK_AUTH = os.getenv('TOPGG_WEBHOOK_AUTH', '')
+TOPGG_WEBHOOK_PATH = os.getenv('TOPGG_WEBHOOK_PATH', '/dblwebhook')
 
 # Constants
 VOTE_REWARD_XP = 50
@@ -181,7 +180,7 @@ class VoteCardRewardView(View):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return str(interaction.user.id) == self.interaction_user_id
 
-    async def release_callback(self, interaction: discord.Interaction):
+    async def release_callback(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()
         selling_price = self.card['sale_value']
         success = await VoteDatabaseService.update_user_balance(self.interaction_user_id, selling_price)
@@ -196,7 +195,7 @@ class VoteCardRewardView(View):
             await interaction.edit_original_response(content="Failed to sell the card.", embed=None, view=None)
         self.stop()
 
-    async def replace_callback(self, interaction: discord.Interaction):
+    async def replace_callback(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()
         card_id_to_replace = int(self.replace_select.values[0])
         
@@ -251,10 +250,8 @@ class VoteCog(commands.Cog):
         """Called when the cog is loaded"""
         await self.load_data()
         self.reminder_check.start()
-        self.sync_with_db.start()  # Start periodic DB sync task
-        # Start the webhook server
-        self.webhook_task = asyncio.create_task(self.run_webhook_server())
-        await self.get_cards() # Initial card cache
+        self.sync_with_db.start()
+        await self.get_cards()
         logger.info("VoteCog loaded and data initialized")
     
     async def load_data(self):
@@ -291,9 +288,6 @@ class VoteCog(commands.Cog):
         """Stop tasks when cog is unloaded"""
         self.reminder_check.cancel()
         self.sync_with_db.cancel()
-        # Cancel the webhook task when unloading
-        if hasattr(self, 'webhook_task'):
-            self.webhook_task.cancel()
         logger.info("VoteCog unloaded and tasks cancelled")
     
     async def add_to_inventory(self, user_id: str, xp: int, coins: int):
@@ -1204,84 +1198,6 @@ class VoteCog(commands.Cog):
                 # Return cached data even if expired in case of error
                 return self.cached_top_voters or [], self.cached_total_voters or 0
 
-    async def run_webhook_server(self):
-        """Run the webhook server to handle Top.gg votes"""
-        try:
-            app = Quart(__name__)
-            
-            @app.route("/")
-            async def index():
-                return {'status': 'online', 'webhook': 'active'}
-            
-            @app.route(WEBHOOK_PATH, methods=["POST"])
-            async def topgg_webhook():
-                try:
-                    # Verify authorization
-                    auth_header = request.headers.get('Authorization')
-                    if not auth_header or auth_header != WEBHOOK_PASSWORD:
-                        logger.warning("Unauthorized webhook attempt")
-                        return {'error': '401 Unauthorized'}, 401
-                    
-                    # Parse vote data with validation
-                    try:
-                        data = json.loads(await request.data)
-                        if not isinstance(data, dict) or 'user' not in data:
-                            raise ValueError("Invalid vote data format")
-                        user_id = str(data['user'])
-                    except json.JSONDecodeError:
-                        logger.error("Invalid JSON in webhook data")
-                        return {'error': 'Invalid JSON data'}, 400
-                    except ValueError as e:
-                        logger.error(f"Invalid vote data: {e}")
-                        return {'error': str(e)}, 400
-                    
-                    # Convert current UTC time to IST
-                    ist = pytz.timezone('Asia/Kolkata')
-                    current_time = datetime.now(UTC).astimezone(ist).strftime('%I:%M %p, %d %b %Y')
-                    
-                    # Log the vote
-                    logger.info(f"Received vote from user ID: {user_id}")
-                    
-                    # Make sure data has string user_id
-                    data["user"] = user_id
-                    
-                    # Process the vote
-                    success, dm_failed = await self.process_vote(data)
-                    
-                    if success:
-                        # Send notification to Discord webhook
-                        await self.send_vote_notification(user_id, current_time, dm_failed=dm_failed)
-                        logger.info(f"Successfully processed vote for user {user_id}")
-                        return {'status': 'vote logged and processed'}
-                    else:
-                        logger.error(f"Failed to process vote for user {user_id}")
-                        return {'error': 'Vote processing failed'}, 500
-                except Exception as e:
-                    logger.error(f"Error processing webhook: {e}")
-                    logger.error(traceback.format_exc())
-                    return {'error': 'Internal server error'}, 500
-            
-            # Run the webhook server with error handling
-            port = int(os.getenv('PORT', 8000))
-            logger.info(f"Starting TopGG webhook server on port {port}")
-
-            # Use Hypercorn for a more robust server
-            config = Config()
-            config.bind = [f"0.0.0.0:{port}"]
-
-            try:
-                await serve(app, config)
-            except Exception as e:
-                logger.error(f"Error starting webhook server: {e}")
-                logger.error(traceback.format_exc())
-                # You might want to handle restarts more gracefully
-                await asyncio.sleep(5)
-                self.webhook_task = asyncio.create_task(self.run_webhook_server())
-                
-        except Exception as e:
-            logger.error(f"Error running webhook server: {e}")
-            logger.error(traceback.format_exc())
-
     async def send_vote_notification(self, user_id, timestamp, dm_failed=False):
         """Send a notification to a Discord webhook when someone votes"""
         try:
@@ -1324,17 +1240,68 @@ class VoteCog(commands.Cog):
         except Exception as e:
             logger.error(f"Error sending vote notification: {e}")
 
+
+# ===== Top.gg Callback Functions =====
+
+def on_autopost_success():
+    """Called when stats are successfully posted to Top.gg"""
+    logger.info("Successfully posted stats to Top.gg!")
+
+
+def on_autopost_error(exception: Exception):
+    """Called when stat posting to Top.gg fails"""
+    logger.error(f"Failed to post stats to Top.gg: {exception}")
+
+
+def stats(client: commands.Bot = topgg.data(commands.Bot)):
+    """Returns stats to post to Top.gg"""
+    return topgg.StatsWrapper(guild_count=len(client.guilds))
+
+
+@topgg.endpoint(TOPGG_WEBHOOK_PATH, topgg.WebhookType.BOT, TOPGG_WEBHOOK_AUTH)
+async def webhook_endpoint(
+    vote_data: topgg.BotVoteData,
+    client: commands.Bot = topgg.data(commands.Bot),
+):
+    """Called when someone votes for the bot on Top.gg"""
+    try:
+        logger.info(f"Received vote webhook: {vote_data}")
+        
+        # Get the vote cog (cast to VoteCog for type checking)
+        vote_cog_generic = client.get_cog('VoteCog')
+        if not vote_cog_generic:
+            logger.error("VoteCog not found!")
+            return
+        
+        # Type cast to VoteCog so we can access its methods
+        vote_cog = cast('VoteCog', vote_cog_generic)
+        
+        # Convert vote_data to dict format that process_vote expects
+        data = {"user": str(vote_data.user)}
+        
+        # Convert current UTC time to IST
+        ist = pytz.timezone('Asia/Kolkata')
+        current_time = datetime.now(UTC).astimezone(ist).strftime('%I:%M %p, %d %b %Y')
+        
+        # Process the vote
+        success, dm_failed = await vote_cog.process_vote(data)
+        
+        if success:
+            # Send notification to Discord webhook
+            await vote_cog.send_vote_notification(str(vote_data.user), current_time, dm_failed=dm_failed)
+            logger.info(f"Successfully processed vote for user {vote_data.user}")
+        else:
+            logger.error(f"Failed to process vote for user {vote_data.user}")
+            
+    except Exception as e:
+        logger.error(f"Error in webhook endpoint: {e}")
+        logger.error(traceback.format_exc())
+
+
 async def setup(bot):
     """Setup function to add the cog to the bot"""
     # Create and add the cog
     cog = VoteCog(bot)
     await bot.add_cog(cog)
     
-    # Don't try to run the webhook during setup, just log that the cog loaded
     logger.info("Vote cog loaded successfully")
-
-# Helper function to run the webhook server
-async def run_webhook_server(cog, port):
-    """Run the webhook server in a separate task"""
-    await cog.topgg_webhook.run(port)
-    logger.info(f"TopGG webhook started on port {port}")

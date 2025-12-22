@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 import asyncio
 import logging
 import random
+import topgg
 
 from typing import cast
 from motor.motor_asyncio import AsyncIOMotorCursor
@@ -34,6 +35,11 @@ class WweBot(commands.Bot):
         self.is_first_ready = True
         self.tree.interaction_check = self.global_ban_check
         self.tree.on_error = self.on_app_command_error
+        
+        # Top.gg integration
+        self.dblclient: topgg.DBLClient | None = None
+        self.webhook_manager: topgg.WebhookManager | None = None
+        self.autoposter: topgg.AutoPoster | None = None
     
     async def global_ban_check(self, interaction: discord.Interaction) -> bool:
         """A global check to prevent banned users from using commands."""
@@ -86,12 +92,50 @@ class WweBot(commands.Bot):
 
         logger.info(f'Logged in as {self.user} (ID: {self.user.id})')
         logger.info('------')
+        
         try:
             logger.info("Starting command sync...")
             await self.tree.sync()
             logger.info("Command tree synced successfully!")
         except Exception as e:
             logger.error(f"Failed to sync commands: {e}")
+
+        # Initialize Top.gg integration
+        if self.is_first_ready:
+            try:
+                topgg_token = os.getenv('TOPGG_TOKEN')
+                if topgg_token:
+                    # Import callback functions from vote cog
+                    from cogs.vote import on_autopost_success, on_autopost_error, stats, webhook_endpoint
+                    
+                    # Initialize DBL client
+                    self.dblclient = topgg.DBLClient(topgg_token).set_data(self)
+                    logger.info("Top.gg DBL client initialized")
+                    
+                    # Initialize and start autoposter
+                    if self.dblclient:
+                        self.autoposter = (
+                            self.dblclient.autopost()
+                            .on_success(on_autopost_success)
+                            .on_error(on_autopost_error)
+                            .stats(stats)
+                        )
+                    
+                    if self.autoposter and not self.autoposter.is_running:
+                        self.autoposter.start()
+                        logger.info("Top.gg autoposter started")
+                    
+                    # Initialize and start webhook manager
+                    webhook_port = int(os.getenv('TOPGG_WEBHOOK_PORT', '8000'))
+                    self.webhook_manager = topgg.WebhookManager().set_data(self).endpoint(webhook_endpoint)
+                    
+                    if self.webhook_manager and not self.webhook_manager.is_running:
+                        await self.webhook_manager.start(webhook_port)
+                        logger.info(f"Top.gg webhook manager started on port {webhook_port}")
+                else:
+                    logger.warning("TOPGG_TOKEN not found in environment variables - Top.gg integration disabled")
+            except Exception as e:
+                logger.error(f"Failed to initialize Top.gg integration: {e}")
 
         if self.activity_task is None or self.activity_task.done():
             self.activity_task = asyncio.create_task(self._rotate_activity())
@@ -265,6 +309,22 @@ async def main():
         except Exception as e:
             logger.error(f"Error starting bot: {e}")
         finally:
+            # Cleanup Top.gg services
+            try:
+                if bot.autoposter and bot.autoposter.is_running:
+                    bot.autoposter.stop()
+                    logger.info("Top.gg autoposter stopped")
+                
+                if bot.webhook_manager and bot.webhook_manager.is_running:
+                    await bot.webhook_manager.close()
+                    logger.info("Top.gg webhook manager closed")
+                
+                if bot.dblclient:
+                    await bot.dblclient.close()
+                    logger.info("Top.gg DBL client closed")
+            except Exception as e:
+                logger.error(f"Error closing Top.gg services: {e}")
+            
             from bot_grace_utils import record_shutdown_time
             await record_shutdown_time()
             logger.info("Bot shutdown complete.")
