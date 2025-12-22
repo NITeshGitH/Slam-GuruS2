@@ -8,4 +8,4 @@ certifi>=2023.7.22
 aiohttp>=3.9.1
 pytz>=2023.3.post1
 psutil>=5.9.5
-topggpy
+topggpy>=3.0.0

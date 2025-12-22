@@ -10,7 +10,6 @@ from discord import app_commands
 import traceback
 import aiohttp
 import pytz
-import json
 from pymongo.results import UpdateResult
 from motor.motor_asyncio import AsyncIOMotorCursor
 from config import CARD_INVENTORY_LIMIT, MAX_DROPDOWN_OPTIONS
