@@ -38,6 +38,7 @@ class WweBot(commands.Bot):
         
         # Top.gg integration (topggpy 1.4.0)
         self.dblclient: DBLClient | None = None
+        self.webhook_runner = None  # aiohttp webhook server runner
     
     async def global_ban_check(self, interaction: discord.Interaction) -> bool:
         """A global check to prevent banned users from using commands."""
@@ -106,6 +107,11 @@ class WweBot(commands.Bot):
                     # Initialize DBL client with autoposting enabled (topggpy 1.4.0 API)
                     self.dblclient = DBLClient(self, topgg_token, autopost=True)
                     logger.info("Top.gg DBL client initialized with autoposting enabled")
+                    
+                    # Start webhook server to receive vote notifications
+                    from webhook_server import start_webhook_server
+                    self.webhook_runner = await start_webhook_server(self)
+                    logger.info("Top.gg webhook server started")
                 else:
                     logger.warning("TOPGG_TOKEN not found in environment variables - Top.gg integration disabled")
             except Exception as e:
@@ -285,6 +291,12 @@ async def main():
         finally:
             # Cleanup Top.gg services
             try:
+                # Cleanup webhook server
+                if bot.webhook_runner:
+                    await bot.webhook_runner.cleanup()
+                    logger.info("Top.gg webhook server stopped")
+                
+                # Cleanup DBL client
                 if bot.dblclient:
                     await bot.dblclient.close()
                     logger.info("Top.gg DBL client closed")
