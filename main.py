@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 import asyncio
 import logging
 import random
-import topgg
+from topgg.client import DBLClient
 
 from typing import cast
 from motor.motor_asyncio import AsyncIOMotorCursor
@@ -36,10 +36,8 @@ class WweBot(commands.Bot):
         self.tree.interaction_check = self.global_ban_check
         self.tree.on_error = self.on_app_command_error
         
-        # Top.gg integration
-        self.dblclient: topgg.DBLClient | None = None
-        self.webhook_manager: topgg.WebhookManager | None = None
-        self.autoposter: topgg.AutoPoster | None = None
+        # Top.gg integration (topggpy 1.4.0)
+        self.dblclient: DBLClient | None = None
     
     async def global_ban_check(self, interaction: discord.Interaction) -> bool:
         """A global check to prevent banned users from using commands."""
@@ -105,33 +103,9 @@ class WweBot(commands.Bot):
             try:
                 topgg_token = os.getenv('TOPGG_TOKEN')
                 if topgg_token:
-                    # Import callback functions from vote cog
-                    from cogs.vote import on_autopost_success, on_autopost_error, stats, webhook_endpoint
-                    
-                    # Initialize DBL client
-                    self.dblclient = topgg.DBLClient(topgg_token).set_data(self)
-                    logger.info("Top.gg DBL client initialized")
-                    
-                    # Initialize and start autoposter
-                    if self.dblclient:
-                        self.autoposter = (
-                            self.dblclient.autopost()
-                            .on_success(on_autopost_success)
-                            .on_error(on_autopost_error)
-                            .stats(stats)
-                        )
-                    
-                    if self.autoposter and not self.autoposter.is_running:
-                        self.autoposter.start()
-                        logger.info("Top.gg autoposter started")
-                    
-                    # Initialize and start webhook manager
-                    webhook_port = int(os.getenv('TOPGG_WEBHOOK_PORT', '8000'))
-                    self.webhook_manager = topgg.WebhookManager().set_data(self).endpoint(webhook_endpoint)
-                    
-                    if self.webhook_manager and not self.webhook_manager.is_running:
-                        await self.webhook_manager.start(webhook_port)
-                        logger.info(f"Top.gg webhook manager started on port {webhook_port}")
+                    # Initialize DBL client with autoposting enabled (topggpy 1.4.0 API)
+                    self.dblclient = DBLClient(self, topgg_token, autopost=True)
+                    logger.info("Top.gg DBL client initialized with autoposting enabled")
                 else:
                     logger.warning("TOPGG_TOKEN not found in environment variables - Top.gg integration disabled")
             except Exception as e:
@@ -311,14 +285,6 @@ async def main():
         finally:
             # Cleanup Top.gg services
             try:
-                if bot.autoposter and bot.autoposter.is_running:
-                    bot.autoposter.stop()
-                    logger.info("Top.gg autoposter stopped")
-                
-                if bot.webhook_manager and bot.webhook_manager.is_running:
-                    await bot.webhook_manager.close()
-                    logger.info("Top.gg webhook manager closed")
-                
                 if bot.dblclient:
                     await bot.dblclient.close()
                     logger.info("Top.gg DBL client closed")

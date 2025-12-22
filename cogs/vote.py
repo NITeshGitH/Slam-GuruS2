@@ -17,7 +17,6 @@ from bot_grace_utils import get_restart_time
 from db import db
 from discord.ui import Button, Select, View
 from utils import synchronize_selected_cards
-import topgg
 
 # Configure logging
 logging.basicConfig(
@@ -507,12 +506,30 @@ class VoteCog(commands.Cog):
     @commands.Cog.listener()
     async def on_dbl_vote(self, data):
         """Handle TopGG vote webhook data"""
-        await self.process_vote(data)
+        try:
+            # Process the vote
+            success, dm_failed = await self.process_vote(data)
+            
+            if success:
+                # Convert current UTC time to IST for notification
+                ist = pytz.timezone('Asia/Kolkata')
+                current_time = datetime.now(UTC).astimezone(ist).strftime('%I:%M %p, %d %b %Y')
+                
+                # Send notification to Discord webhook
+                user_id = str(data.get("user", ""))
+                await self.send_vote_notification(user_id, current_time, dm_failed=dm_failed)
+                logger.info(f"Successfully processed vote for user {user_id}")
+            else:
+                logger.error(f"Failed to process vote for user {data.get('user', 'unknown')}")
+        except Exception as e:
+            logger.error(f"Error in on_dbl_vote: {e}")
+            logger.error(traceback.format_exc())
     
     @commands.Cog.listener()
     async def on_dbl_test(self, data):
         """Handle test votes from TopGG"""
-        await self.process_vote(data)
+        logger.info(f"Received test vote: {data}")
+        await self.on_dbl_vote(data)  # Use same logic as regular votes
     
     @app_commands.command(name="vote", description="Vote for Slam Guru on Top.gg and claim rewards!")
     async def vote(self, interaction: discord.Interaction):
@@ -1240,61 +1257,8 @@ class VoteCog(commands.Cog):
             logger.error(f"Error sending vote notification: {e}")
 
 
-# ===== Top.gg Callback Functions =====
-
-def on_autopost_success():
-    """Called when stats are successfully posted to Top.gg"""
-    logger.info("Successfully posted stats to Top.gg!")
-
-
-def on_autopost_error(exception: Exception):
-    """Called when stat posting to Top.gg fails"""
-    logger.error(f"Failed to post stats to Top.gg: {exception}")
-
-
-def stats(client: commands.Bot = topgg.data(commands.Bot)):
-    """Returns stats to post to Top.gg"""
-    return topgg.StatsWrapper(guild_count=len(client.guilds))
-
-
-@topgg.endpoint(TOPGG_WEBHOOK_PATH, topgg.WebhookType.BOT, TOPGG_WEBHOOK_AUTH)
-async def webhook_endpoint(
-    vote_data: topgg.BotVoteData,
-    client: commands.Bot = topgg.data(commands.Bot),
-):
-    """Called when someone votes for the bot on Top.gg"""
-    try:
-        logger.info(f"Received vote webhook: {vote_data}")
-        
-        # Get the vote cog (cast to VoteCog for type checking)
-        vote_cog_generic = client.get_cog('VoteCog')
-        if not vote_cog_generic:
-            logger.error("VoteCog not found!")
-            return
-        
-        # Type cast to VoteCog so we can access its methods
-        vote_cog = cast('VoteCog', vote_cog_generic)
-        
-        # Convert vote_data to dict format that process_vote expects
-        data = {"user": str(vote_data.user)}
-        
-        # Convert current UTC time to IST
-        ist = pytz.timezone('Asia/Kolkata')
-        current_time = datetime.now(UTC).astimezone(ist).strftime('%I:%M %p, %d %b %Y')
-        
-        # Process the vote
-        success, dm_failed = await vote_cog.process_vote(data)
-        
-        if success:
-            # Send notification to Discord webhook
-            await vote_cog.send_vote_notification(str(vote_data.user), current_time, dm_failed=dm_failed)
-            logger.info(f"Successfully processed vote for user {vote_data.user}")
-        else:
-            logger.error(f"Failed to process vote for user {vote_data.user}")
-            
-    except Exception as e:
-        logger.error(f"Error in webhook endpoint: {e}")
-        logger.error(traceback.format_exc())
+# ===== Top.gg Event Handlers (topggpy 1.4.0) =====
+# The on_dbl_vote and on_dbl_test events are automatically dispatched by topggpy 1.4.0
 
 
 async def setup(bot):
