@@ -2498,4 +2498,38 @@ WRESTLER_MOVES = {
             {"name": "Blade Runner", "description": "Sleeper suplex transitioned into a devastating brainbuster, the signature finisher of the Switchblade.", "category": "Grapple"}
         ]
     },
+    "Katsuyori Shibata": {
+        "30": [
+            {"name": "Forearm Smash", "description": "A stiff forearm strike to the opponent's face.", "category": "Strike"}
+        ],
+        "45": [
+            {"name": "Backdrop Suplex", "description": "A high-angle backdrop driver that dumps the opponent on their head.", "category": "Grapple"}
+        ],
+        "60": [
+            {"name": "Corner Dropkick", "description": "A running dropkick delivered to a seated opponent in the corner.", "category": "Strike"}
+        ],
+        "80": [
+            {"name": "Sleeper Hold", "description": "A rear naked choke designed to fade the opponent.", "category": "Grapple"}
+        ],
+        "100": [
+            {"name": "PK (Penalty Kick)", "description": "A running soccer kick to the chest of a seated opponent, delivered with maximum force.", "category": "Strike"}
+        ]
+    },
+    "Randy Savage": {
+        "30": [
+            {"name": "Snapmare", "description": "A quick takedown that flips the opponent over his shoulder.", "category": "Grapple"}
+        ],
+        "45": [
+            {"name": "Atomic Drop", "description": "Lifts the opponent and drops them tailbone-first onto his knee.", "category": "Grapple"}
+        ],
+        "60": [
+            {"name": "Double Axe Handle", "description": "A diving double axe handle smash from the top rope.", "category": "Strike"}
+        ],
+        "80": [
+            {"name": "Scoop Slam", "description": "Lifts the opponent and slams them to the mat with authority.", "category": "Grapple"}
+        ],
+        "100": [
+            {"name": "Diving Elbow Drop", "description": "His iconic finisher, a high-flying elbow drop from the top rope.", "category": "Strike"}
+        ]
+    },
 } 
