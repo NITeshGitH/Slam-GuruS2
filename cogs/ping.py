@@ -59,9 +59,9 @@ class Ping(commands.Cog):
                     bot_stats = await self.bot.dblclient.get_bot_info() # type: ignore
                     if bot_stats and hasattr(bot_stats, 'server_count'):
                         server_count = bot_stats.server_count
-                        logger.debug(f"Using Top.gg server count: {server_count}")
+                        logger.info(f"Using Top.gg server count: {server_count}")
             except Exception as e:
-                logger.debug(f"Could not fetch Top.gg stats, using local count: {e}")
+                logger.warning(f"Could not fetch Top.gg stats, using local count ({len(self.bot.guilds)}): {e}")
             
             # Count actual bot users from database
             user_count = await db.users.count_documents({}) # type: ignore
@@ -74,9 +74,11 @@ class Ping(commands.Cog):
                     bot_votes = await self.bot.dblclient.get_bot_votes() # type: ignore
                     if bot_votes:
                         monthly_votes = len(bot_votes)
-                        logger.debug(f"Fetched {monthly_votes} Top.gg votes this month")
+                        logger.info(f"Successfully fetched {monthly_votes} Top.gg votes this month")
+                    else:
+                        logger.info("Top.gg votes endpoint returned empty result")
             except Exception as e:
-                logger.debug(f"Could not fetch Top.gg votes: {e}")
+                logger.warning(f"Could not fetch Top.gg votes (may require owner-only API access): {e}")
 
             bot_name = self.bot.user.name if self.bot.user else "Bot"
             # Create embed with dynamic styling
