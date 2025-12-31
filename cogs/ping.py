@@ -67,18 +67,19 @@ class Ping(commands.Cog):
             user_count = await db.users.count_documents({}) # type: ignore
             card_count = await db.cards.count_documents({}) # type: ignore
             
-            # Get Top.gg monthly votes
+            # Get monthly votes from database (users who voted in the last 30 days)
             monthly_votes = 0
             try:
-                if hasattr(self.bot, 'dblclient') and self.bot.dblclient: # type: ignore
-                    bot_votes = await self.bot.dblclient.get_bot_votes() # type: ignore
-                    if bot_votes:
-                        monthly_votes = len(bot_votes)
-                        logger.info(f"Successfully fetched {monthly_votes} Top.gg votes this month")
-                    else:
-                        logger.info("Top.gg votes endpoint returned empty result")
+                from datetime import timedelta, UTC
+                thirty_days_ago = datetime.now(UTC) - timedelta(days=30)
+                
+                # Count users who have voted in the last 30 days
+                monthly_votes = await db.users.count_documents({
+                    "last_vote_time": {"$gte": thirty_days_ago}
+                })
+                logger.info(f"Found {monthly_votes} users who voted in the last 30 days")
             except Exception as e:
-                logger.warning(f"Could not fetch Top.gg votes (may require owner-only API access): {e}")
+                logger.warning(f"Could not count monthly votes from database: {e}")
 
             bot_name = self.bot.user.name if self.bot.user else "Bot"
             # Create embed with dynamic styling
