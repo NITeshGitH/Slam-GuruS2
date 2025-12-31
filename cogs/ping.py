@@ -26,8 +26,6 @@ def get_ping_color(latency):
 class Ping(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        # Store the bot's start time when the cog is initialized.
-        # Assumes the cog is loaded at startup.
         self.start_time = datetime.now()
 
     def get_uptime(self) -> str:
@@ -68,6 +66,17 @@ class Ping(commands.Cog):
             # Count actual bot users from database
             user_count = await db.users.count_documents({}) # type: ignore
             card_count = await db.cards.count_documents({}) # type: ignore
+            
+            # Get Top.gg monthly votes
+            monthly_votes = 0
+            try:
+                if hasattr(self.bot, 'dblclient') and self.bot.dblclient: # type: ignore
+                    bot_votes = await self.bot.dblclient.get_bot_votes() # type: ignore
+                    if bot_votes:
+                        monthly_votes = len(bot_votes)
+                        logger.debug(f"Fetched {monthly_votes} Top.gg votes this month")
+            except Exception as e:
+                logger.debug(f"Could not fetch Top.gg votes: {e}")
 
             bot_name = self.bot.user.name if self.bot.user else "Bot"
             # Create embed with dynamic styling
@@ -77,37 +86,43 @@ class Ping(commands.Cog):
             )
             
             embed.add_field(
-                name="<:latency:1426794813591654492> Latency",
+                name="<:latency:1455813713167646756> Latency",
                 value=f"┕**API**: `{api_latency}ms`\n┕**Gateway**: `{gateway_latency}ms`",
                 inline=True
             )
             
             embed.add_field(
-                name="<:uptime:1426794971918372884> Uptime",
+                name="<:uptime:1455814084783243306> Uptime",
                 value=f"┕`{uptime}`",
                 inline=True
             )
             embed.add_field(
-                name="<:memory:1426794849105088626> Memory",
+                name="<:memory:1455813855656808518> Memory",
                 value=f"┕`{memory_usage:.2f} MB`",
                 inline=True
             )
             
             embed.add_field(
-                name="<:server:1426794907842117663> Servers",
+                name="<:server:1455813952851148955> Servers",
                 value=f"┕`{server_count:,}`",
                 inline=True
             )
             
             embed.add_field(
-                name="<:users:1426795022509932674> Users",
+                name="<:users:1455814296670834846> Users",
                 value=f"┕`{user_count:,}`",
                 inline=True
             )
             
             embed.add_field(
-                name="<:cards:1426794768821915698> Cards",
+                name="<:cards:1455813627713159219> Cards",
                 value=f"┕`{card_count:,}`",
+                inline=True
+            )
+            
+            embed.add_field(
+                name="<:UpVotes:1455814176172937286> Votes",
+                value=f"┕`{monthly_votes:,}`",
                 inline=True
             )
             

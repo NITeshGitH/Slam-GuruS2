@@ -1256,11 +1256,6 @@ class VoteCog(commands.Cog):
         except Exception as e:
             logger.error(f"Error sending vote notification: {e}")
 
-
-# ===== Top.gg Event Handlers (topggpy 1.4.0) =====
-# The on_dbl_vote and on_dbl_test events are automatically dispatched by topggpy 1.4.0
-
-
 async def setup(bot):
     """Setup function to add the cog to the bot"""
     # Create and add the cog

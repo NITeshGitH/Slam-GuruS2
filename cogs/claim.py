@@ -496,15 +496,15 @@ class Claim(commands.Cog):
         if 50 <= ovr <= 60:
             return 0.01
         elif 61 <= ovr <= 69:
-            return 0.01
+            return 0.19
         elif 70 <= ovr <= 75:
             return 0.3
         elif 76 <= ovr <= 79:
             return 0.4
         elif 80 <= ovr <= 82:
-            return 0.19
-        elif 83 <= ovr <= 85:
             return 0.09
+        elif 83 <= ovr <= 85:
+            return 0.01
         else:
             return 0
 
