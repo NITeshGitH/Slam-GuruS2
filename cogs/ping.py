@@ -60,8 +60,8 @@ class Ping(commands.Cog):
                     if bot_stats and hasattr(bot_stats, 'server_count'):
                         server_count = bot_stats.server_count
                         logger.info(f"Using Top.gg server count: {server_count}")
-            except Exception as e:
-                logger.warning(f"Could not fetch Top.gg stats, using local count ({len(self.bot.guilds)}): {e}")
+            except Exception:
+                pass
             
             # Count actual bot users from database
             user_count = await db.users.count_documents({}) # type: ignore

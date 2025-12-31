@@ -13,6 +13,9 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+logging.getLogger('topgg').setLevel(logging.CRITICAL)
+logging.getLogger('aiohttp').setLevel(logging.WARNING)
+
 TOKEN = os.getenv('DISCORD_TOKEN')
 if not TOKEN:
     logger.error("DISCORD_TOKEN is not set in the environment variables")
