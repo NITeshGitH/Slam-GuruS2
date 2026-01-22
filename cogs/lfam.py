@@ -111,9 +111,7 @@ class LFAM(commands.Cog):
                     return
             
             # All checks passed! Send the LFAM announcement
-            await interaction.response.defer()
-            
-            # Create wrestling-themed embed
+            # First, send the embed as the initial response
             embed = discord.Embed(
                 title="🔔 LOOKING FOR A MATCH!",
                 description=f"{interaction.user.mention} **is ready to step into the ring!**\n\n"
@@ -128,10 +126,11 @@ class LFAM(commands.Cog):
             )
             embed.timestamp = discord.utils.utcnow()
             
-            # Send message with role ping
-            await interaction.followup.send(
+            # Send embed first
+            await interaction.response.send_message(embed=embed)
+            await interaction.channel.send(
                 content=f"🎺 {role.mention} **RING THE BELL!**",
-                embed=embed
+                allowed_mentions=discord.AllowedMentions(roles=[role])
             )
             
             # Set cooldown
@@ -320,68 +319,6 @@ class LFAM(commands.Cog):
                 "❌ An error occurred while removing the LFAM role. Please try again!",
                 ephemeral=True
             )
-    
-    # ===== COMMAND ALIASES =====
-    
-    @app_commands.command(
-        name="lookingforamatch",
-        description="🔔 Looking for a match! Ping wrestlers who are ready to rumble!"
-    )
-    async def lookingforamatch(self, interaction: discord.Interaction):
-        """Alias for /lfam"""
-        await self.lfam(interaction)
-    
-    @app_commands.command(
-        name="lfm",
-        description="🔔 Looking for a match! Ping wrestlers who are ready to rumble!"
-    )
-    async def lfm(self, interaction: discord.Interaction):
-        """Alias for /lfam"""
-        await self.lfam(interaction)
-    
-    @app_commands.command(
-        name="setlfm",
-        description="⚙️ [ADMIN] Set the role to be pinged when someone uses /lfam"
-    )
-    @app_commands.describe(role="The role to ping for match requests")
-    @app_commands.checks.has_permissions(manage_guild=True)
-    async def setlfm(self, interaction: discord.Interaction, role: discord.Role):
-        """Alias for /setlfamrole"""
-        await self.setlfamrole(interaction, role)
-    
-    @app_commands.command(
-        name="lfamrole",
-        description="🔍 Check which role is currently configured for LFAM"
-    )
-    async def lfamrole(self, interaction: discord.Interaction):
-        """Alias for /getlfamrole"""
-        await self.getlfamrole(interaction)
-    
-    @app_commands.command(
-        name="checklfamrole",
-        description="🔍 Check which role is currently configured for LFAM"
-    )
-    async def checklfamrole(self, interaction: discord.Interaction):
-        """Alias for /getlfamrole"""
-        await self.getlfamrole(interaction)
-    
-    @app_commands.command(
-        name="clearlfamrole",
-        description="🗑️ [ADMIN] Remove the LFAM role configuration"
-    )
-    @app_commands.checks.has_permissions(manage_guild=True)
-    async def clearlfamrole(self, interaction: discord.Interaction):
-        """Alias for /removelfamrole"""
-        await self.removelfamrole(interaction)
-    
-    @app_commands.command(
-        name="deletelfamrole",
-        description="🗑️ [ADMIN] Remove the LFAM role configuration"
-    )
-    @app_commands.checks.has_permissions(manage_guild=True)
-    async def deletelfamrole(self, interaction: discord.Interaction):
-        """Alias for /removelfamrole"""
-        await self.removelfamrole(interaction)
 
 async def setup(bot):
     await bot.add_cog(LFAM(bot))
