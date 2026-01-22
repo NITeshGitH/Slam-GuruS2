@@ -276,6 +276,31 @@ COMMAND_DETAILS = {
         "usage": "/trivia",
         "example": "/trivia",
         "notes": "• The first person to answer correctly wins coins.\n• There is a cooldown per user and per channel."
+    },
+    "lfam": {
+        "description": "Looking For A Match - Ping the configured role to find players.",
+        "usage": "/lfam",
+        "cooldown": "5 minutes",
+        "example": "/lfam",
+        "notes": "• Notifies all members with the LFAM role that you're ready to start a match.\n• Aliases: /lookingforamatch, /lfm\n• Only works in server text channels."
+    },
+    "setlfamrole": {
+        "description": "[ADMIN] Configure which role gets pinged when someone uses /lfam.",
+        "usage": "/setlfamrole @Role",
+        "example": "/setlfamrole @Ready to Wrestle",
+        "notes": "• Requires Manage Server permission.\n• Alias: /setlfm\n• Stores configuration in the database per server."
+    },
+    "getlfamrole": {
+        "description": "Check which role is currently configured for LFAM.",
+        "usage": "/getlfamrole",
+        "example": "/getlfamrole",
+        "notes": "• Shows the current LFAM role and its details.\n• Aliases: /lfamrole, /checklfamrole\n• Automatically detects and cleans up deleted roles."
+    },
+    "removelfamrole": {
+        "description": "[ADMIN] Remove the LFAM role configuration from the server.",
+        "usage": "/removelfamrole",
+        "example": "/removelfamrole",
+        "notes": "• Requires Manage Server permission.\n• Aliases: /clearlfamrole, /deletelfamrole\n• Clears the role configuration from the database."
     }
 }
 
@@ -315,6 +340,7 @@ class Help(commands.Cog):
             "👤 Profile": ["profile", "cooldowns", "reset", "news", "results"],
             "🎖 Rankings": ["leaderboard balance", "leaderboard streak", "leaderboard team", "leaderboard atlas", "leaderboard trophies", "leaderboard trivia", "leaderboard-vote"],
             "🎲 Games": ["atlas start", "atlas leave", "atlas end", "atlas status", "atlas history", "atlas stats", "atlas help", "trivia", "slots", "spin"],
+            "🔔 Match Finding": ["lfam", "setlfamrole", "getlfamrole", "removelfamrole"],
             "❓ General": ["help", "ping", "privacy"]
         }
         

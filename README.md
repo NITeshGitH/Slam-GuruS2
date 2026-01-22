@@ -70,6 +70,12 @@ A feature-rich Discord bot for wrestling fans that allows users to collect wrest
 - `/slots <bet>` - Play the slots machine (bet from 1 to 3,000).
 - `/spin` - Spin the wheel for daily rewards.
 
+### Match Finding
+- `/lfam` - Looking For A Match - Ping the configured role to notify players you're ready to play (5-minute cooldown, aliases: /lookingforamatch, /lfm).
+- `/setlfamrole @role` - [ADMIN] Set which role gets pinged when someone uses /lfam (alias: /setlfm).
+- `/getlfamrole` - Check which role is currently configured for LFAM (aliases: /lfamrole, /checklfamrole).
+- `/removelfamrole` - [ADMIN] Remove the LFAM role configuration (aliases: /clearlfamrole, /deletelfamrole).
+
 ### Admin Commands
 - `/maintenance enable` - Enable maintenance mode.
 - `/maintenance disable` - Disable maintenance mode.
@@ -128,6 +134,7 @@ The bot uses MongoDB with the following main collections:
 - `bans` - Manages user bans from the bot.
 - `maintenance` - Handles the bot's maintenance mode status.
 - `bot_status` - Tracks overall bot status and statistics.
+- `lfam_config` - Stores LFAM role configurations per server for match-finding system.
 
 ## UPDATES
 
@@ -159,6 +166,14 @@ The Slam Guru has been significantly enhanced with a modular battle system suppo
   - `/leaderboard team`: Ranks players by the total value of their selected team.
   - `/leaderboard atlas`: Ranks players by their total number of Atlas game wins.
 - **Performance Enhancements**: Ranking calculations are now significantly faster and more efficient.
+
+#### LFAM Match Finding System
+- **Looking For A Match (LFAM)**: New role-based match-finding system to help players connect and start matches.
+  - `/lfam` command pings a server-configured role to announce you are ready to play.
+  - 5-minute per-user cooldown to prevent spam.
+  - Server admins can configure LFAM roles with `/setlfamrole`.
+  - Automatic cleanup of deleted roles and comprehensive error handling.
+  - Multiple command aliases for convenience (e.g., /lfm, /lookingforamatch).
 
 ## Contributing
 
