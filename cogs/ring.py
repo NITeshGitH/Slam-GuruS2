@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 from db import db
 from config import check_rate_limit
 from utilss.checks import check_maintenance
+from utilss.ring_config_manager import ring_config
 from .gameplay_pve import RingBattleHandler
 from .gameplay_utils import CardSelectView
 
@@ -225,20 +226,9 @@ class Ring(commands.Cog):
                 except discord.HTTPException:
                     pass
 
-    def calculate_trophy_change(self, is_win, user_ovr, opponent_ovr):
-        ovr_diff = user_ovr - opponent_ovr
-
-        if is_win:
-            base_gain = 30
-            adjustment = -int(ovr_diff * 0.5) 
-            trophy_change = base_gain + adjustment
-            return random.randint(max(20, trophy_change - 2), min(40, trophy_change + 2)) 
-        else:
-            
-            base_loss = -20
-            adjustment = -int(ovr_diff * 0.5)
-            trophy_change = base_loss - adjustment
-            return random.randint(max(-30, trophy_change - 2), min(-10, trophy_change + 2)) 
+    async def calculate_trophy_change(self, is_win, user_ovr, opponent_ovr):
+        """Calculate trophy change using database configuration."""
+        return await ring_config.calculate_trophy_change(is_win, user_ovr, opponent_ovr) 
 
 
     @app_commands.command(name="ring", description="Enter the ring for a solo PvE match to earn trophies and climb the leagues.")
@@ -369,7 +359,7 @@ class Ring(commands.Cog):
 
             moves_count = sum(1 for move in user_card.get('moves', []) if move)
             if moves_count < 3:
-                penalty = 15
+                penalty = await ring_config.get_penalty_trophies()
                 current_trophies = user_data.get("trophies", 0) if isinstance(user_data, dict) else 0
                 new_trophies = max(0, current_trophies - penalty)
                 
@@ -410,7 +400,7 @@ class Ring(commands.Cog):
                     break
 
             if not opponent_data or not opponent_card:
-                reward = 15
+                reward = await ring_config.get_auto_win_trophies()
                 current_trophies = user_data.get("trophies", 0) if isinstance(user_data, dict) else 0
                 new_trophies = current_trophies + reward
 
@@ -463,7 +453,7 @@ class Ring(commands.Cog):
                 is_win = False
             else:
                 is_win = handler.fighter1.health > handler.fighter2.health
-            trophy_change = self.calculate_trophy_change(is_win, user_card['ovr'], opponent_card['ovr'])
+            trophy_change = await self.calculate_trophy_change(is_win, user_card['ovr'], opponent_card['ovr'])
 
             current_trophies = user_data.get("trophies", 400) if isinstance(user_data, dict) else 400
             old_league_info = get_league_info(current_trophies)

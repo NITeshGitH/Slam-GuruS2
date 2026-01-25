@@ -38,6 +38,7 @@ class Database:
         self.maintenance = LoggingCollectionProxy(self._db["maintenance"])
         self.bot_status = LoggingCollectionProxy(self._db["bot_status"])
         self.lfam_config = LoggingCollectionProxy(self._db["lfam_config"])
+        self.ring_config = LoggingCollectionProxy(self._db["ring_config"])
 
     async def init_indexes(self):
         try:
