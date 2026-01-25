@@ -1,7 +1,8 @@
 import logging
 import asyncio
 from datetime import datetime, timezone, timedelta
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, cast
+from pymongo.results import UpdateResult
 from db import db
 
 logger = logging.getLogger(__name__)
@@ -29,10 +30,6 @@ DEFAULT_CONFIG = {
 }
 
 class RingConfigManager:
-    """
-    Singleton configuration manager for ring match settings.
-    Provides caching with TTL to minimize database calls.
-    """
     _instance: Optional['RingConfigManager'] = None
     _lock = asyncio.Lock()
     
@@ -51,6 +48,7 @@ class RingConfigManager:
         self._cache_duration = timedelta(minutes=5)  # 5 minute cache
         self._initialized = True
     
+    # Internal method to ensure ring configuration document exists in database, creates default if missing
     async def _ensure_config_exists(self) -> None:
         """Ensure the configuration document exists in the database."""
         existing_config = await db.ring_config.find_one({"_id": "ring_settings"})
@@ -59,16 +57,8 @@ class RingConfigManager:
             await db.ring_config.insert_one(DEFAULT_CONFIG.copy())
             logger.info("Default ring configuration created successfully")
     
+    # Retrieves ring configuration with caching (5 min TTL), use force_refresh=True to bypass cache
     async def get_config(self, force_refresh: bool = False) -> Dict[str, Any]:
-        """
-        Retrieve ring configuration with caching.
-        
-        Args:
-            force_refresh: If True, bypass cache and fetch from database
-            
-        Returns:
-            Configuration dictionary
-        """
         async with self._lock:
             current_time = datetime.now(timezone.utc)
             
@@ -86,12 +76,12 @@ class RingConfigManager:
                 config = await db.ring_config.find_one({"_id": "ring_settings"})
                 
                 if config:
-                    # Remove MongoDB _id field for cleaner usage
-                    config_copy = dict(config)
-                    self._config_cache = config_copy
+                    # Cast to Dict to help type checker
+                    config_dict = cast(Dict[str, Any], config)
+                    self._config_cache = config_dict
                     self._cache_timestamp = current_time
                     logger.info("Ring configuration loaded from database")
-                    return config_copy.copy()
+                    return config_dict.copy()
                 else:
                     # Fallback to default if somehow still not found
                     logger.warning("Ring configuration not found after creation attempt, using defaults")
@@ -109,28 +99,21 @@ class RingConfigManager:
                 logger.warning("Using default configuration due to database error")
                 return DEFAULT_CONFIG.copy()
     
+    # Manually refresh the configuration cache by forcing a database fetch
     async def refresh_cache(self) -> Dict[str, Any]:
         """Force refresh the configuration cache."""
         logger.info("Forcing ring configuration cache refresh")
         return await self.get_config(force_refresh=True)
     
+    # Updates ring configuration in database and refreshes cache, returns True if successful
     async def update_config(self, updates: Dict[str, Any]) -> bool:
-        """
-        Update ring configuration in database.
-        
-        Args:
-            updates: Dictionary of fields to update
-            
-        Returns:
-            True if successful, False otherwise
-        """
         try:
             updates["last_updated"] = datetime.now(timezone.utc)
-            result = await db.ring_config.update_one(
+            result = cast(UpdateResult, await db.ring_config.update_one(
                 {"_id": "ring_settings"},
                 {"$set": updates},
                 upsert=True
-            )
+            ))
             
             if result.modified_count > 0 or result.upserted_id:
                 logger.info(f"Ring configuration updated: {updates}")
@@ -143,28 +126,20 @@ class RingConfigManager:
             logger.error(f"Error updating ring configuration: {e}", exc_info=True)
             return False
     
+    # Get the trophy reward for auto-winning a ring match
     async def get_auto_win_trophies(self) -> int:
         """Get auto win trophy reward."""
         config = await self.get_config()
         return config.get("auto_win_trophies", 15)
     
+    # Get the trophy loss/penalty for ring match violations
     async def get_penalty_trophies(self) -> int:
         """Get penalty trophy loss."""
         config = await self.get_config()
         return config.get("penalty_trophies", 15)
     
+    # Calculates trophy gain/loss based on match result and OVR difference between players
     async def calculate_trophy_change(self, is_win: bool, user_ovr: int, opponent_ovr: int) -> int:
-        """
-        Calculate trophy change for a match result.
-        
-        Args:
-            is_win: Whether the user won
-            user_ovr: User's card OVR
-            opponent_ovr: Opponent's card OVR
-            
-        Returns:
-            Trophy change (positive for gain, negative for loss)
-        """
         import random
         
         config = await self.get_config()
