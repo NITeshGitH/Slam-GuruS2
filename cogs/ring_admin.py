@@ -17,19 +17,19 @@ class RingAdmin(commands.Cog):
         self.bot = bot
     
     ring_admin_group = app_commands.Group(
-        name="ring-admin",
+        name="radm",
         description="Manage ring match configuration.",
         default_permissions=discord.Permissions(administrator=True)
     )
     
     config_group = app_commands.Group(
-        name="config",
+        name="cfg",
         description="Ring configuration management.",
         parent=ring_admin_group
     )
     
     cache_group = app_commands.Group(
-        name="cache",
+        name="ch",
         description="Ring cache management.",
         parent=ring_admin_group
     )
@@ -45,60 +45,44 @@ class RingAdmin(commands.Cog):
         try:
             config = await ring_config.get_config()
             
-            embed = discord.Embed(
-                title="`⚙️ Ring Match Configuration`",
-                color=discord.Color.blue(),
-                timestamp=datetime.now(timezone.utc)
-            )
-            
-            # Auto Win & Penalty
-            embed.add_field(
-                name="🏆 Auto Win Trophies",
-                value=f"`{config.get('auto_win_trophies', 15)}`",
-                inline=True
-            )
-            embed.add_field(
-                name="⚠️ Penalty Trophies",
-                value=f"`{config.get('penalty_trophies', 15)}`",
-                inline=True
-            )
-            embed.add_field(name="\u200b", value="\u200b", inline=True)  # Spacer
-            
-            # Win Calculation
+            # Build YAML-style configuration display
             win_calc = config.get('win_calculation', {})
-            win_info = (
-                f"**Base Gain:** `{win_calc.get('base_gain', 30)}`\n"
-                f"**Min Gain:** `{win_calc.get('min_gain', 20)}`\n"
-                f"**Max Gain:** `{win_calc.get('max_gain', 40)}`\n"
-                f"**OVR Multiplier:** `{win_calc.get('ovr_multiplier', 0.5)}`\n"
-                f"**Random Variation:** `±{win_calc.get('random_variation', 2)}`"
-            )
-            embed.add_field(
-                name="📈 Win Calculation",
-                value=win_info,
-                inline=True
-            )
-            
-            # Loss Calculation
             loss_calc = config.get('loss_calculation', {})
-            loss_info = (
-                f"**Base Loss:** `{loss_calc.get('base_loss', -20)}`\n"
-                f"**Min Loss:** `{loss_calc.get('min_loss', -30)}`\n"
-                f"**Max Loss:** `{loss_calc.get('max_loss', -10)}`\n"
-                f"**OVR Multiplier:** `{loss_calc.get('ovr_multiplier', 0.5)}`\n"
-                f"**Random Variation:** `±{loss_calc.get('random_variation', 2)}`"
-            )
-            embed.add_field(
-                name="📉 Loss Calculation",
-                value=loss_info,
-                inline=True
+            
+            yaml_content = f"""```yaml
+            # Ring Match Configuration
+
+            auto_win_trophies: {config.get('auto_win_trophies', 15)}
+            penalty_trophies: {config.get('penalty_trophies', 15)}
+
+            win_calculation:
+            base_gain: {win_calc.get('base_gain', 30)}
+            min_gain: {win_calc.get('min_gain', 20)}
+            max_gain: {win_calc.get('max_gain', 40)}
+            ovr_multiplier: {win_calc.get('ovr_multiplier', 0.5)}
+            random_variation: {win_calc.get('random_variation', 2)}
+
+            loss_calculation:
+            base_loss: {loss_calc.get('base_loss', -20)}
+            min_loss: {loss_calc.get('min_loss', -30)}
+            max_loss: {loss_calc.get('max_loss', -10)}
+            ovr_multiplier: {loss_calc.get('ovr_multiplier', 0.5)}
+            random_variation: {loss_calc.get('random_variation', 2)}
+            ```"""
+            
+            embed = discord.Embed(
+                title="Ring Match Configuration",
+                description=yaml_content,
+                color=discord.Color.blue()
             )
             
-            # Last Updated
+            # Last Updated with IST
             last_updated = config.get('last_updated')
             if last_updated and isinstance(last_updated, datetime):
-                timestamp = int(last_updated.timestamp())
-                embed.set_footer(text=f"Last Updated: {last_updated.strftime('%Y-%m-%d %H:%M:%S UTC')}")
+                # Convert to IST (UTC +5:30)
+                from datetime import timedelta
+                ist_time = last_updated + timedelta(hours=5, minutes=30)
+                embed.set_footer(text=f"Last Updated: {ist_time.strftime('%Y-%m-%d %H:%M:%S')} IST (GMT +5:30)")
             else:
                 embed.set_footer(text="Configuration Status: Active")
             
