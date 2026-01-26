@@ -2532,4 +2532,38 @@ WRESTLER_MOVES = {
             {"name": "Diving Elbow Drop", "description": "His iconic finisher, a high-flying elbow drop from the top rope.", "category": "Strike"}
         ]
     },
+    "Kris Statlander": {
+        "30": [
+            {"name": "Forearm Strike", "description": "A powerful forearm strike delivered with otherworldly force.", "category": "Strike"}
+        ],
+        "45": [
+            {"name": "Chaos Theory", "description": "A bridging German suplex executed with perfect technical precision.", "category": "Grapple"}
+        ],
+        "60": [
+            {"name": "Pendulum Backbreaker", "description": "Lifts opponent across shoulders and swings them in a pendulum motion before driving them down.", "category": "Grapple"}
+        ],
+        "80": [
+            {"name": "Blue Thunder Bomb", "description": "A sitout side powerslam with devastating impact.", "category": "Grapple"}
+        ],
+        "100": [
+            {"name": "Saturday Night Fever", "description": "A fireman's carry spun into a sitout powerbomb, her signature finisher from the galaxy.", "category": "Grapple"}
+        ]
+    },
+    "Wheeler Yuta": {
+        "30": [
+            {"name": "Forearm Smash", "description": "A stiff forearm strike showing his Blackpool Combat Club training.", "category": "Strike"}
+        ],
+        "45": [
+            {"name": "German Suplex", "description": "A crisp German suplex with a bridge for a pin attempt.", "category": "Grapple"}
+        ],
+        "60": [
+            {"name": "Seatbelt Pin", "description": "A technical rollup that traps the opponent's arms for a pin.", "category": "Grapple"}
+        ],
+        "80": [
+            {"name": "Olympic Slam", "description": "A fireman's carry takeover executed with explosive impact.", "category": "Grapple"}
+        ],
+        "100": [
+            {"name": "Seatbelt Crab", "description": "A Boston Crab variation that hyperextends the back while trapping the opponent's arms, his devastating submission finisher.", "category": "Grapple"}
+        ]
+    },
 } 
