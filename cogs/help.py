@@ -19,10 +19,16 @@ COMMAND_COOLDOWN = 3
 
 COMMAND_DETAILS = {
     "atlas start": {
-        "description": "Starts a game of wrestler Atlas.",
-        "usage": "/atlas start",
-        "example": "/atlas start",
-        "notes": "• A word game where players name wrestlers based on the last letter.\n• See `/atlas help` for full rules."
+        "description": "Starts a game of wrestler Atlas with configurable settings.",
+        "usage": "/atlas start [min_players] [difficulty]",
+        "example": "/atlas start min_players:2 difficulty:hard",
+        "notes": "• A word game where players name wrestlers based on the last letter.\n• min_players: 2-10 (default: 2)\n• difficulty: easy (30s), normal (20s), hard (10s decreasing)\n• See `/atlas help` for full rules."
+    },
+    "atlas time": {
+        "description": "Check remaining lobby time before abandonment.",
+        "usage": "/atlas time",
+        "example": "/atlas time",
+        "notes": "• Works only during the lobby phase.\n• Shows how much time until the game is canceled."
     },
     "atlas leave": {
         "description": "Leaves the current Atlas game.",
@@ -339,7 +345,7 @@ class Help(commands.Cog):
             "⚔️ Battle": ["ring", "battle", "team", "battle-stats", "battle-guide"],
             "👤 Profile": ["profile", "cooldowns", "reset", "news", "results"],
             "🎖 Rankings": ["leaderboard balance", "leaderboard streak", "leaderboard team", "leaderboard atlas", "leaderboard trophies", "leaderboard trivia", "leaderboard-vote"],
-            "🎲 Games": ["atlas start", "atlas leave", "atlas end", "atlas status", "atlas history", "atlas stats", "atlas help", "trivia", "slots", "spin"],
+            "🎲 Games": ["atlas start", "atlas time", "atlas leave", "atlas end", "atlas status", "atlas history", "atlas stats", "atlas help", "trivia", "slots", "spin"],
             "🔔 Match Finding": ["lfam", "setlfamrole", "getlfamrole", "removelfamrole"],
             "❓ General": ["help", "ping", "privacy"]
         }

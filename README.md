@@ -59,7 +59,8 @@ A feature-rich Discord bot for wrestling fans that allows users to collect wrest
 - `/leaderboard-vote` - View the top voters leaderboard.
 
 ### Games
-- `/atlas start` - Start a game of wrestler Atlas.
+- `/atlas start [min_players] [difficulty]` - Start a game of wrestler Atlas with configurable settings.
+- `/atlas time` - Check remaining lobby time before abandonment.
 - `/atlas leave` - Leave the current Atlas game.
 - `/atlas end` - Force end the current game (Host Only).
 - `/atlas status` - Check the status of the current game.
