@@ -402,18 +402,46 @@ class Ring(commands.Cog):
             if not opponent_data or not opponent_card:
                 reward = await ring_config.get_auto_win_trophies()
                 current_trophies = user_data.get("trophies", 0) if isinstance(user_data, dict) else 0
+                old_league_info = get_league_info(current_trophies)
                 new_trophies = current_trophies + reward
+                new_league_info = get_league_info(new_trophies)
+
+                milestone_reward = 0
+                promotion_message = ""
+                if new_league_info['name'] != old_league_info['name'] and new_trophies > current_trophies:
+                    if isinstance(user_data, dict) and new_league_info['name'] not in user_data.get("leagues_unlocked", []):
+                        milestone_reward = 10000
+                        promotion_message = f"Congratulations on your promotion to {new_league_info['name']}!"
 
                 update_payload.setdefault("$set", {})["trophies"] = new_trophies # type: ignore
+                
+                if milestone_reward > 0:
+                    update_payload.setdefault("$inc", {})["balance"] = milestone_reward
+                    update_payload["$addToSet"] = {"leagues_unlocked": new_league_info['name']}
+                
                 await db.users.update_one({"user_id": user_id}, update_payload)
-                league_info = get_league_info(new_trophies)
 
                 auto_win_embed = discord.Embed(
-                    title="`Auto Win!`",
-                    description=f"Your opponent failed to build a full team with stars. You have been granted the win. You earned `{reward}` trophies.",
+                    title="`🏆 Auto Win!`",
+                    description=f"Your opponent failed to build a full team with trained wrestlers. You have been granted the win!",
                     color=discord.Color.brand_green()
                 )
-                auto_win_embed.add_field(name="Trophy Update", value=f"`Current trophies: {new_trophies} 🏆 - League: {league_info['name']}`", inline=False)
+                
+                trophy_change_display = f"+{reward}"
+                current_status = f"`🏆 Trophies: {current_trophies} {trophy_change_display} -> {new_trophies} | League: {old_league_info['name']} -> {new_league_info['name']}`"
+                auto_win_embed.add_field(name="", value=current_status, inline=False)
+                auto_win_embed.set_thumbnail(url=new_league_info['icon_url'])
+                
+                footer_text = f"{interaction.user.display_name}"
+                auto_win_embed.set_footer(text=footer_text, icon_url=interaction.user.display_avatar.url)
+                
+                if new_league_info['name'] != old_league_info['name']:
+                    if promotion_message:
+                        auto_win_embed.add_field(name="`🏆 Promotion Bonus!`", value=f"`You earned {milestone_reward:,} coins for reaching a new league!`", inline=False)
+                        auto_win_embed.set_footer(text=promotion_message)
+                    else:
+                        auto_win_embed.set_footer(text=f"Congratulations on your promotion to {new_league_info['name']}! 🎉")
+                
                 await interaction.followup.send(embed=auto_win_embed)
                 return
 
