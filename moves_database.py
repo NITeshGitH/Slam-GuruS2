@@ -2566,4 +2566,21 @@ WRESTLER_MOVES = {
             {"name": "Seatbelt Crab", "description": "A Boston Crab variation that hyperextends the back while trapping the opponent's arms, his devastating submission finisher.", "category": "Grapple"}
         ]
     },
+    "Shane McMahon": {
+        "30": [
+            {"name": "Shuffle Sidekick", "description": "A dancing shuffle followed by a quick sidekick, showing off his unorthodox style.", "category": "Strike"}
+        ],
+        "45": [
+            {"name": "Flying Clothesline", "description": "A leaping clothesline delivered with reckless abandon.", "category": "Strike"}
+        ],
+        "60": [
+            {"name": "Diving Elbow Drop", "description": "A top rope elbow drop performed with surprising agility for a non-wrestler.", "category": "Strike"}
+        ],
+        "80": [
+            {"name": "Coast-to-Coast", "description": "A running leap across the ring into a devastating dropkick to a trash can placed on the opponent's face.", "category": "Strike"}
+        ],
+        "100": [
+            {"name": "Leap of Faith", "description": "An insane dive from extreme heights, often from the top of a structure, showing the McMahon family's willingness to risk it all.", "category": "Strike"}
+        ]
+    },
 } 

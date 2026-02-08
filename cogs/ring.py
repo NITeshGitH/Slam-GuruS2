@@ -30,26 +30,26 @@ LEAGUES = [
     {"name": "Gold III", "min_trophies": 1400, "max_trophies": 1599, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Gold%20III.png"},
     {"name": "Gold II", "min_trophies": 1600, "max_trophies": 1799, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Gold%20II.png"},
     {"name": "Gold I", "min_trophies": 1800, "max_trophies": 1999, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Gold%20I.png"},
-    {"name": "Crystal III", "min_trophies": 2000, "max_trophies": 2199, "icon_url": "https://i.imgur.com/Y3h2e1s.png"},
-    {"name": "Crystal II", "min_trophies": 2200, "max_trophies": 2399, "icon_url": "https://i.imgur.com/Y3h2e1s.png"},
-    {"name": "Crystal I", "min_trophies": 2400, "max_trophies": 2599, "icon_url": "https://i.imgur.com/Y3h2e1s.png"},
-    {"name": "Master III", "min_trophies": 2600, "max_trophies": 2799, "icon_url": "https://i.imgur.com/J7xqC3s.png"},
-    {"name": "Master II", "min_trophies": 2800, "max_trophies": 2999, "icon_url": "https://i.imgur.com/J7xqC3s.png"},
-    {"name": "Master I", "min_trophies": 3000, "max_trophies": 3199, "icon_url": "https://i.imgur.com/J7xqC3s.png"},
-    {"name": "Champion III", "min_trophies": 3200, "max_trophies": 3499, "icon_url": "https://i.imgur.com/gT32VGz.png"},
-    {"name": "Champion II", "min_trophies": 3500, "max_trophies": 3799, "icon_url": "https://i.imgur.com/gT32VGz.png"},
-    {"name": "Champion I", "min_trophies": 3800, "max_trophies": 4099, "icon_url": "https://i.imgur.com/gT32VGz.png"},
-    {"name": "Titan III", "min_trophies": 4100, "max_trophies": 4399, "icon_url": "https://i.imgur.com/U32629N.png"},
-    {"name": "Titan II", "min_trophies": 4400, "max_trophies": 4699, "icon_url": "https://i.imgur.com/U32629N.png"},
-    {"name": "Titan I", "min_trophies": 4700, "max_trophies": 4999, "icon_url": "https://i.imgur.com/U32629N.png"},
-    {"name": "Legend", "min_trophies": 5000, "max_trophies": float('inf'), "icon_url": "https://i.imgur.com/Yf2G5B9.png"},
+    {"name": "Crystal III", "min_trophies": 2000, "max_trophies": 2199, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Crystal%20III.png"},
+    {"name": "Crystal II", "min_trophies": 2200, "max_trophies": 2399, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Crystal%20II.png"},
+    {"name": "Crystal I", "min_trophies": 2400, "max_trophies": 2599, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Crystal%20I.png"},
+    {"name": "Master III", "min_trophies": 2600, "max_trophies": 2799, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Master%20III.png"},
+    {"name": "Master II", "min_trophies": 2800, "max_trophies": 2999, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Master%20II.png"},
+    {"name": "Master I", "min_trophies": 3000, "max_trophies": 3199, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Master%20I.png"},
+    {"name": "Champion III", "min_trophies": 3200, "max_trophies": 3499, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Champion%20III.png"},
+    {"name": "Champion II", "min_trophies": 3500, "max_trophies": 3799, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Champion%20II.png"},
+    {"name": "Champion I", "min_trophies": 3800, "max_trophies": 4099, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Champion%20I.png"},
+    {"name": "Titan III", "min_trophies": 4100, "max_trophies": 4399, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Titan%20III.png"},
+    {"name": "Titan II", "min_trophies": 4400, "max_trophies": 4699, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Titan%20II.png"},
+    {"name": "Titan I", "min_trophies": 4700, "max_trophies": 4999, "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/Titan%20I.png"},
+    {"name": "Legend", "min_trophies": 5000, "max_trophies": float('inf'), "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/LEGEND.png"},
 ]
 
 def get_league_info(trophies):
     for league in reversed(LEAGUES):
         if trophies >= league["min_trophies"]:
             return {"name": league["name"], "icon_url": league["icon_url"]}
-    return {"name": "Unranked", "icon_url": "https://i.imgur.com/vYvQhjC.png"}
+    return {"name": "Unranked", "icon_url": "https://raw.githubusercontent.com/WrestGit/Trophies/refs/heads/main/UNRANKED.png"}
 
 class Ring(commands.Cog):
     def __init__(self, bot: commands.Bot):
