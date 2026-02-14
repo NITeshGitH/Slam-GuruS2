@@ -142,13 +142,15 @@ class WweBot(commands.Bot):
         try:
             from db import db
             activity_templates = [
-                (discord.ActivityType.watching, "{guild_count} servers"),
-                (discord.ActivityType.watching, "{user_count} wrestlers battle"),
-                (discord.ActivityType.listening, "/help"),
-                (discord.ActivityType.playing, "/battle"),
-                (discord.ActivityType.playing, "/atlas start"),
-                (discord.ActivityType.playing, "/trivia"),
-                (discord.ActivityType.playing, "/claim"),
+                (discord.ActivityType.watching, "in {guild_count} servers"),
+                (discord.ActivityType.competing, "{user_count} wrestlers competing"),
+                (discord.ActivityType.listening, "/help — need a hand?"),
+                (discord.ActivityType.playing, "/battle — challenge rivals!"),
+                (discord.ActivityType.playing, "/atlas start — name wrestlers!"),
+                (discord.ActivityType.playing, "/trivia — test your knowledge!"),
+                (discord.ActivityType.playing, "/claim — daily rewards!"),
+                (discord.ActivityType.competing, "Ring Matches — earn trophies!"),
+                (discord.ActivityType.streaming, "/vote — support Slam Guru!"),
             ]
             
             while True:

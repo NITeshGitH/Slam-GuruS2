@@ -325,14 +325,21 @@ class Atlas(commands.Cog):
         game.all_participants = [p.id for p in game.players]
         
         random.shuffle(game.players)
-        start_embed = self.create_lobby_embed(game)
-        start_embed.title = "`🔥 The Game is Starting! 🔥`"
-        start_embed.description = f"**Get ready!** The game will begin in `{GAME_START_DELAY}` seconds. The turn order has been randomized."
+        
+        # Disable lobby buttons but keep the lobby embed as history
         if game.message:
             try:
-                await game.message.edit(embed=start_embed, view=None)
+                await game.message.edit(view=None)
             except discord.HTTPException as e:
-                logger.warning(f"Failed to edit start message: {e}")
+                logger.warning(f"Failed to remove lobby buttons: {e}")
+        
+        # Send game start as a new plain text message
+        if isinstance(game.channel, discord.abc.Messageable):
+            await game.channel.send(
+                f"🔥 **The Game is Starting!** 🔥\n"
+                f"Get ready — the game begins in `{GAME_START_DELAY}` seconds. Turn order has been randomized."
+            )
+        
         await asyncio.sleep(GAME_START_DELAY)
         await self.handle_turn(game, is_first_turn=True)
 
@@ -353,28 +360,30 @@ class Atlas(commands.Cog):
             return
 
         current_timer = game.get_current_timer()
+        remaining_players = ", ".join([p.display_name for p in game.players])
+        
+        # Build timer info
+        timer_info = f"⏱️ You have **{current_timer}** seconds to answer."
+        if game.difficulty == "hard":
+            timer_info += f" *(Round {game.rounds_played})*"
         
         if is_first_turn:
-            turn_description = f"Let's begin! {player.mention}, you're up first. _Name any wrestler to start!_"
+            turn_msg = (
+                f"**⚔️ Slam Guru Atlas** — Let's begin! {player.mention}, you're up first. _Name any wrestler to start!_\n"
+                f"👥 Remaining: {remaining_players}\n"
+                f"{timer_info}"
+            )
             game.current_letter = ''
         else:
-            turn_description = f"The letter is **{game.current_letter.upper()}**. {player.mention}, your turn!"
+            turn_msg = (
+                f"**⚔️ Slam Guru Atlas** — The letter is **{game.current_letter.upper()}**. {player.mention}, your turn!\n"
+                f"👥 Remaining: {remaining_players}\n"
+                f"{timer_info}"
+            )
 
-        embed = discord.Embed(title="`Slam Guru Atlas`", description=turn_description, color=discord.Color.blue())
-        remaining_players = "\n".join([f"• {p.display_name}" for p in game.players])
-        embed.add_field(name="**Remaining Wrestlers**", value=f"```\n{remaining_players}\n```")
-        
-        # Show dynamic timer based on difficulty
-        timer_info = f"You have {current_timer} seconds to answer."
-        if game.difficulty == "hard":
-            timer_info += f" (Round {game.rounds_played})"
-        embed.set_footer(text=timer_info)
-        
-        if game.message:
-            try:
-                await game.message.edit(embed=embed, view=None)
-            except discord.HTTPException as e:
-                logger.warning(f"Failed to edit turn message: {e}")
+        # Send as plain text so the mention actually pings the user
+        if isinstance(game.channel, discord.abc.Messageable):
+            await game.channel.send(turn_msg)
         
         game.turn_task = asyncio.create_task(self.turn_timeout(game, player, current_timer))
 
@@ -427,6 +436,8 @@ class Atlas(commands.Cog):
     
     async def end_game(self, game: AtlasGame, winner: Optional[Union[discord.User, discord.Member]]):
         """Ends the game, announces the winner, and cleans up."""
+        game.is_active = False
+        
         # Track games played for ALL participants
         if game.all_participants:
             await AtlasDatabaseService.increment_games_played(game.all_participants)
@@ -434,38 +445,41 @@ class Atlas(commands.Cog):
         if winner:
             embed = discord.Embed(
                 title="`🏆 Game Over! 🏆`",
-                description=f"**Congratulations {winner.mention}!** You are the **Slam Guru Atlas Champion!**",
+                description=(
+                    f"**Congratulations {winner.mention}!** You are the **Slam Guru Atlas Champion!** 🎉\n\n"
+                    f"💰 You have been awarded **{REWARD_COINS} coins**!"
+                ),
                 color=discord.Color.green()
             )
-            embed.set_footer(text=f"They have been awarded {REWARD_COINS} coins!")
+            embed.set_footer(text=f"Game ID: {game.game_id} | Total wrestlers named: {len(game.used_wrestlers)}")
             await AtlasDatabaseService.award_coins(winner.id, REWARD_COINS)
             await AtlasDatabaseService.increment_wins(winner.id)
         else:
             embed = discord.Embed(title="`Game Over!`", description="The game has concluded.", color=discord.Color.dark_grey())
         
-        if game.message:
-            try:
-                await game.message.edit(embed=embed, view=None)
-            except discord.HTTPException as e:
-                logger.warning(f"Failed to edit end game message: {e}")
-                # Try sending a new message if edit fails
-                if isinstance(game.channel, discord.abc.Messageable):
-                    await game.channel.send(embed=embed)
+        # Send as a brand new message so the winner announcement is visible
+        if isinstance(game.channel, discord.abc.Messageable):
+            await game.channel.send(embed=embed)
         
         if game.channel:
             self.active_games.pop(game.channel.id, None)
 
     async def cancel_game(self, game: AtlasGame, reason: str):
         """Cancel the game and clean up."""
-        embed = discord.Embed(title="`❌ Game Canceled ❌`", description=reason, color=discord.Color.dark_red())
+        game.is_active = False
+        
+        # Disable lobby buttons if still present
         if game.message:
             try:
-                await game.message.edit(embed=embed, view=None)
-            except discord.HTTPException as e:
-                logger.warning(f"Failed to edit cancel message: {e}")
-                # Try sending a new message if edit fails
-                if isinstance(game.channel, discord.abc.Messageable):
-                    await game.channel.send(embed=embed)
+                await game.message.edit(view=None)
+            except discord.HTTPException:
+                pass
+        
+        # Send cancellation as a new message
+        embed = discord.Embed(title="`❌ Game Canceled ❌`", description=reason, color=discord.Color.dark_red())
+        if isinstance(game.channel, discord.abc.Messageable):
+            await game.channel.send(embed=embed)
+        
         if game.channel:
             self.active_games.pop(game.channel.id, None)
 

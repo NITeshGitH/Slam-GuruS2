@@ -78,23 +78,41 @@ class Profile(commands.Cog):
             league_info = get_league_info(trophies)
             global_ranking, _ = await LeaderboardDatabaseService.get_user_rank_by_team_value(target_user_id)
 
+            # Atlas stats
+            activity = user_data.get("activity", {}) if isinstance(user_data, dict) else {}
+            atlas_games = activity.get("atlas_games", 0)
+            atlas_wins = activity.get("atlas_wins", 0)
+            atlas_wr = round((atlas_wins / atlas_games * 100), 1) if atlas_games > 0 else 0
+
+            # Trivia stats
+            trivia_correct = user_data.get("trivia_correct", 0) if isinstance(user_data, dict) else 0
+            trivia_total = user_data.get("trivia_total", 0) if isinstance(user_data, dict) else 0
+            trivia_acc = round((trivia_correct / trivia_total * 100), 1) if trivia_total > 0 else 0
+
             embed = discord.Embed(
                 title=f"`Team Information: {target_user.display_name}`",
                 color=discord.Color.gold()
             )
             embed.set_thumbnail(url=target_user.display_avatar.url)
             
-            profile_stats = (f"**OVR**: {team_ovr}\n"
-                             f"**Team Value**: {team_value:,} <:wcoin:1345744175068352543>\n\n"
-                             f"**Purse**: {balance:,} <:wcoin:1345744175068352543>\n"
-                             f"**Global Rank**: {global_ranking}\n"
-                             f"**Win Streak**: {win_streak}\n")
+            team_stats = (f"OVR: {team_ovr}\n"
+                          f"Team Value: {team_value:,} <:wcoin:1345744175068352543>\n"
+                          f"Global Rank: #{global_ranking}")
+            embed.add_field(name="⚔️ Team Stats", value=team_stats, inline=False)
 
-            embed.add_field(name="__Player Statistics__", value=profile_stats, inline=False)
+            economy_stats = (f"Purse: {balance:,} <:wcoin:1345744175068352543>\n"
+                             f"Win Streak: {win_streak}")
+            embed.add_field(name="💰 Economy", value=economy_stats, inline=False)
 
-            league_stats = (f"**Trophies**: {trophies} 🏆\n"
-                            f"**League**: {league_info['name']}")
-            embed.add_field(name="__Ring Match Standing__", value=league_stats, inline=False)
+            league_stats = (f"Trophies: {trophies} 🏆\n"
+                            f"League: {league_info['name']}")
+            embed.add_field(name="🏆 Ring Match", value=league_stats, inline=False)
+
+            atlas_stats = f"Games: {atlas_games} │ Wins: {atlas_wins} │ WR: {atlas_wr}%"
+            embed.add_field(name="🌐 Atlas", value=atlas_stats, inline=False)
+
+            trivia_stats = f"Correct: {trivia_correct} │ Total: {trivia_total} │ Accuracy: {trivia_acc}%"
+            embed.add_field(name="🧠 Trivia", value=trivia_stats, inline=False)
 
             # Add creation date to footer if available
             creation_date = user_data.get("created_at") if isinstance(user_data, dict) else None

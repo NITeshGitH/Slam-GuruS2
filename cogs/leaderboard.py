@@ -96,7 +96,7 @@ class LeaderboardDatabaseService:
     async def get_top_users_by_atlas_wins(limit=10): # type: ignore
         """Get top users by Atlas wins directly from the database."""
         cursor = cast(AsyncIOMotorCursor, await db.users.find(
-            {"activity.atlas_wins": {"$exists": True, "$gt": 0}},
+            {},
             {"user_id": 1, "activity.atlas_wins": 1}
         )).sort("activity.atlas_wins", -1).limit(limit)
         return await cursor.to_list(length=limit)
@@ -106,7 +106,7 @@ class LeaderboardDatabaseService:
     async def get_top_users_by_trivia_wins(limit=10): # type: ignore
         """Get top users by Trivia wins directly from the database."""
         cursor = cast(AsyncIOMotorCursor, await db.users.find(
-            {"trivia_correct": {"$exists": True, "$gt": 0}},
+            {},
             {"user_id": 1, "trivia_correct": 1}
         )).sort("trivia_correct", -1).limit(limit)
         return await cursor.to_list(length=limit)
@@ -131,7 +131,7 @@ class LeaderboardDatabaseService:
     async def get_top_users_by_trophies(limit=10): # type: ignore
         """Get top users by trophies directly from the database."""
         cursor = cast(AsyncIOMotorCursor, await db.users.find(
-            {"trophies": {"$exists": True, "$gt": 0}},
+            {},
             {"user_id": 1, "trophies": 1}
         )).sort("trophies", -1).limit(limit)
         return await cursor.to_list(length=limit)

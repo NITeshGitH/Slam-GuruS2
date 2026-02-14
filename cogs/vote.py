@@ -929,7 +929,7 @@ class VoteCog(commands.Cog):
             higher_rank_count: Any = await db.users.count_documents(
                 {"vote_streak": {"$gt": user_vote_streak}}
             )
-            user_rank = int(higher_rank_count) + 1 if user_vote_streak > 0 else None
+            user_rank = int(higher_rank_count) + 1
 
             def format_username(username: str, max_length: int = 15) -> str:
                 """Format username with proper length and truncation"""
@@ -981,7 +981,7 @@ class VoteCog(commands.Cog):
             leaderboard_text += "```\n"
 
             # Add separator and user rank if user is not in top 10 and has voted
-            if not is_user_in_top10 and user_rank and user_vote_streak > 0:
+            if not is_user_in_top10 and user_rank:
                 leaderboard_text += f"`{' '*16}📍 Your Rank{' '*16}`\n```yaml\n"
                 
                 try:
