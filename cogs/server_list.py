@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 ADMIN_IDS = [867377789372334092, 885829739254808617]
 
-SERVERS_PER_PAGE = 10
+SERVERS_PER_PAGE = 20
 
 def admin_only():
     async def predicate(interaction: discord.Interaction) -> bool:
@@ -88,6 +88,17 @@ def _build_pages(guilds: list[discord.Guild]) -> list[discord.Embed]:
     # Sort by member count descending
     guilds_sorted = sorted(guilds, key=lambda g: g.member_count or 0, reverse=True)
 
+    # Column widths
+    NUM_W = 4
+    MAX_NAME = 24
+    MAX_OWNER = 18
+
+    def _fmt(text: str, width: int) -> str:
+        """Format text with consistent padding and truncation (like leaderboard.py)."""
+        if len(text) <= width:
+            return text.ljust(width)
+        return text[:width - 3] + "..."
+
     pages: list[discord.Embed] = []
 
     for page_num in range(total_pages):
@@ -95,33 +106,41 @@ def _build_pages(guilds: list[discord.Guild]) -> list[discord.Embed]:
         end = start + SERVERS_PER_PAGE
         page_guilds = guilds_sorted[start:end]
 
-        # Build table rows
+        # Compute ideal column widths for this page
+        name_w = max(
+            min(max(len(g.name) for g in page_guilds), MAX_NAME),
+            len("Server Name (Server ID)")
+        )
+        owner_w = max(
+            min(max(len(g.owner.name if g.owner else "Unknown") for g in page_guilds), MAX_OWNER),
+            len("Owner (Members)")
+        )
+
         rows: list[str] = []
-        header = f"{'#':<4} {'Server Name':<28} {'Members':>7}"
-        separator = "─" * len(header)
+
+        # Header
+        header = f"{'#':^{NUM_W}}│ {_fmt('Server Name (Server ID)', name_w)} │ {_fmt('Owner (Members)', owner_w)}"
+        separator = "─" * NUM_W + "┼" + "─" * (name_w + 2) + "┼" + "─" * (owner_w + 2)
         rows.append(header)
         rows.append(separator)
 
         for i, guild in enumerate(page_guilds, start=start + 1):
-            name = guild.name
-            if len(name) > 26:
-                name = name[:24] + ".."
+            owner_name = guild.owner.name if guild.owner else "Unknown"
             members = guild.member_count or 0
-            rows.append(f"{i:<4} {name:<28} {members:>7}")
+
+            # Row 1: #, Server Name, Owner Name
+            row1 = f"{i:^{NUM_W}}│ {_fmt(guild.name, name_w)} │ {_fmt(owner_name, owner_w)}"
+            # Row 2: blank, └Server ID, └Members
+            row2 = f"{'':^{NUM_W}}│ {_fmt(f'└{guild.id}', name_w)} │ {_fmt(f'└{members:,}', owner_w)}"
+
+            rows.append(row1)
+            rows.append(row2)
 
         table_block = "```\n" + "\n".join(rows) + "\n```"
 
-        # Build detail lines below the table (Server ID + Owner)
-        detail_lines: list[str] = []
-        for i, guild in enumerate(page_guilds, start=start + 1):
-            owner_name = guild.owner.name if guild.owner else "Unknown"
-            detail_lines.append(
-                f"**{i}.** `{guild.id}` · Owner: **{owner_name}**"
-            )
-
         embed = discord.Embed(
             title="Server List",
-            description=table_block + "\n" + "\n".join(detail_lines),
+            description=table_block,
             color=discord.Color.blurple(),
         )
         embed.set_footer(
