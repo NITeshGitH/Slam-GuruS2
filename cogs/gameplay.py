@@ -87,6 +87,8 @@ class GameplayDatabaseService:
         )
 
 class GamePlay(commands.Cog):
+    battle_group = app_commands.Group(name="battle", description="Wrestling battle commands")
+
     def __init__(self, bot):
         self.bot = bot
         self.active_battles = {}
@@ -217,9 +219,9 @@ class GamePlay(commands.Cog):
 
         return challenger_card, opponent_card
 
-    @app_commands.command(name="battle", description="Challenge another player or create an open challenge")
+    @battle_group.command(name="1v1", description="Challenge another player to a 1v1 match")
     @check_maintenance()
-    async def battle(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
+    async def battle_1v1(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         # Guild-only check - silently ignore DM usage
         if not interaction.guild:
             return
@@ -526,7 +528,7 @@ class GamePlay(commands.Cog):
             logger.error(traceback.format_exc())
             await interaction.followup.send("An error occurred while determining the battle results. Please contact an administrator.")
 
-    @app_commands.command(name="battle-stats", description="View your battle statistics")
+    @battle_group.command(name="stats", description="View your battle statistics")
     @check_maintenance()
     async def battle_stats(self, interaction: discord.Interaction):
         """Show user's battle statistics"""
@@ -582,7 +584,7 @@ class GamePlay(commands.Cog):
                 except:
                     pass
 
-    @app_commands.command(name="battle-guide", description="Learn how to win battles with our guide on the momentum system.")
+    @battle_group.command(name="guide", description="Learn how to win battles with our guide on the momentum system")
     @check_maintenance()
     async def battle_guide(self, interaction: discord.Interaction):
         """Show battle system guide"""
@@ -627,9 +629,10 @@ class GamePlay(commands.Cog):
         embed.add_field(
             name="Other Battle Types",
             value="• **PvE (`/ring`)**: A simulated match against an AI to earn trophies.\n"
-                  "• **1v1 (`/battle`)**: The classic one-on-one showdown.\n"
-                  "• **Team Battles**: 2v2 and 3v3 modes are currently in development.\n"
-                  "• **Battle Royal**: A 4-player free-for-all is also in development.",
+                  "• **1v1 (`/battle 1v1`)**: The classic one-on-one showdown.\n"
+                  "• **2v2 (`/battle 2v2`)**: Tag team battle!\n"
+                  "• **3v3 (`/battle 3v3`)**: 3v3 team warfare!\n"
+                  "• **Battle Royal (`/battle royal`)**: A 4-player free-for-all!",
             inline=False
         )
 
@@ -637,32 +640,23 @@ class GamePlay(commands.Cog):
         
         await interaction.response.send_message(embed=embed)
 
-    # @app_commands.command(
-    #     name="battle-2v2", 
-    #     description="Start a 2v2 tag team battle"
-    # )
-    # @check_maintenance()
-    # async def battle_2v2(self, interaction: discord.Interaction, team1_player2: discord.User, team2_player1: discord.User, team2_player2: discord.User):
-    #     """Start a 2v2 tag team battle"""
-    #     await self._start_team_battle(interaction, "2v2", [team1_player2], [team2_player1, team2_player2])
+    @battle_group.command(name="2v2", description="Start a 2v2 tag team battle")
+    @check_maintenance()
+    async def battle_2v2(self, interaction: discord.Interaction, team1_player2: discord.User, team2_player1: discord.User, team2_player2: discord.User):
+        """Start a 2v2 tag team battle"""
+        await self._start_team_battle(interaction, "2v2", [team1_player2], [team2_player1, team2_player2])
 
-    # @app_commands.command(
-    #     name="battle-3v3", 
-    #     description="Start a 3v3 team battle"
-    # )
-    # @check_maintenance()
-    # async def battle_3v3(self, interaction: discord.Interaction, team1_player2: discord.User, team1_player3: discord.User, team2_player1: discord.User, team2_player2: discord.User, team2_player3: discord.User):
-    #     """Start a 3v3 team battle"""
-    #     await self._start_team_battle(interaction, "3v3", [team1_player2, team1_player3], [team2_player1, team2_player2, team2_player3])
+    @battle_group.command(name="3v3", description="Start a 3v3 team battle")
+    @check_maintenance()
+    async def battle_3v3(self, interaction: discord.Interaction, team1_player2: discord.User, team1_player3: discord.User, team2_player1: discord.User, team2_player2: discord.User, team2_player3: discord.User):
+        """Start a 3v3 team battle"""
+        await self._start_team_battle(interaction, "3v3", [team1_player2, team1_player3], [team2_player1, team2_player2, team2_player3])
 
-    # @app_commands.command(
-    #     name="battle-royal", 
-    #     description="Start a 4-player battle royal elimination match"
-    # )
-    # @check_maintenance()
-    # async def battle_royal(self, interaction: discord.Interaction, player2: discord.User, player3: discord.User, player4: discord.User):
-    #     """Start a 4-player battle royal elimination match"""
-    #     await self._start_team_battle(interaction, "battle_royal", [player2, player3, player4], [])
+    @battle_group.command(name="royal", description="Start a 4-player battle royal elimination match")
+    @check_maintenance()
+    async def battle_royal(self, interaction: discord.Interaction, player2: discord.User, player3: discord.User, player4: discord.User):
+        """Start a 4-player battle royal elimination match"""
+        await self._start_team_battle(interaction, "battle_royal", [player2, player3, player4], [])
 
     async def _start_team_battle(self, interaction: discord.Interaction, match_type: str, team1_players: list, team2_players: list):
         """Generic method to handle team battles"""
@@ -756,12 +750,158 @@ class GamePlay(commands.Cog):
                 self.active_battles[interaction.channel_id] = handler # Store handler
                 await handler.run()
 
+            # Step: Handle results
+            if match_type == "battle_royal" and isinstance(handler, BattleRoyalHandler):
+                await self.handle_royal_results(interaction, handler, all_players)
+            elif isinstance(handler, TeamBattleHandler):
+                await self.handle_team_battle_results(interaction, handler, all_players)
+
         except Exception as e:
             logger.error(f"Error in team battle setup: {e}")
             logger.error(traceback.format_exc())
             await interaction.followup.send("An error occurred while setting up the team battle. Please try again.")
         finally:
             self.active_battles.pop(interaction.channel_id, None)
+
+    async def handle_team_battle_results(self, interaction: discord.Interaction, handler: TeamBattleHandler, all_players: list):
+        """Handle team battle results and award prizes."""
+        channel = interaction.channel
+        if not isinstance(channel, discord.TextChannel):
+            return
+        try:
+            if getattr(handler, 'inactivity_outcome', False):
+                inactivity_embed = discord.Embed(
+                    title="`⏳ MATCH TERMINATED`",
+                    description=handler.inactivity_reason or "Match ended due to inactivity.",
+                    color=discord.Color.dark_gray()
+                )
+                await channel.send(embed=inactivity_embed)
+                return
+
+            winning_idx = handler.winning_team_index
+            if winning_idx is None:
+                await channel.send(embed=discord.Embed(
+                    title="`🤝 DRAW`", description="No clear winner could be determined!", color=discord.Color.greyple()
+                ))
+                return
+
+            winning_team = handler.teams[winning_idx]
+            losing_idx = 1 - winning_idx
+            losing_team = handler.teams[losing_idx]
+
+            total_winner_reward, total_loser_reward, _ = self._calculate_rewards()
+
+            # Update stats for all players
+            for fighter in winning_team.fighters:
+                await GameplayDatabaseService.update_battle_stats(str(fighter.user.id), True, total_winner_reward)
+                await log_battle_result(str(fighter.user.id), f"Team {losing_idx + 1}", "win")
+
+            for fighter in losing_team.fighters:
+                await GameplayDatabaseService.update_battle_stats(str(fighter.user.id), False, total_loser_reward)
+                await log_battle_result(str(fighter.user.id), f"Team {winning_idx + 1}", "loss")
+
+            # Result embed
+            winner_names = " & ".join([f"{f.user.mention}" for f in winning_team.fighters])
+            loser_names = " & ".join([f"{f.user.mention}" for f in losing_team.fighters])
+
+            final_embed = discord.Embed(
+                title="`🏆 TEAM BATTLE RESULTS 🏆`",
+                description=f"**Team {winning_idx + 1}** ({winner_names}) wins! 🎊\n"
+                f"*A dominant team performance!*",
+                color=discord.Color.gold()
+            )
+            final_embed.add_field(
+                name="`💰 Rewards`",
+                value=f"• Winners: {total_winner_reward:,} <:wcoin:1345744175068352543> each\n"
+                      f"• Losers: {total_loser_reward:,} <:wcoin:1345744175068352543> each",
+                inline=False
+            )
+            final_embed.set_footer(text=f"Battle completed • {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+            await channel.send(embed=final_embed)
+
+            celebration = random.choice([
+                "What a slobberknocker! The roof just blew off this arena!",
+                "The crowd is going absolutely wild for that finish!",
+                "That was a team effort for the ages!",
+                "Teamwork makes the dream work — what a battle!",
+            ])
+            await channel.send(f"> {celebration}")
+
+        except Exception as e:
+            logger.error(f"Error handling team battle results: {e}")
+            logger.error(traceback.format_exc())
+            await channel.send("An error occurred while determining the battle results.")
+
+    async def handle_royal_results(self, interaction: discord.Interaction, handler, all_players: list):
+        """Handle Battle Royal results and award prizes."""
+        channel = interaction.channel
+        if not isinstance(channel, discord.TextChannel):
+            return
+        try:
+            if getattr(handler, 'inactivity_outcome', False):
+                inactivity_embed = discord.Embed(
+                    title="`⏳ BATTLE ROYAL TERMINATED`",
+                    description=handler.inactivity_reason or "Battle Royal ended due to inactivity.",
+                    color=discord.Color.dark_gray()
+                )
+                await channel.send(embed=inactivity_embed)
+                return
+
+            winner_user = handler.winner_user
+            if not winner_user:
+                await channel.send(embed=discord.Embed(
+                    title="`🤝 NO WINNER`", description="No clear winner could be determined!", color=discord.Color.greyple()
+                ))
+                return
+
+            total_winner_reward, total_loser_reward, _ = self._calculate_rewards()
+
+            # Winner gets full reward
+            await GameplayDatabaseService.update_battle_stats(str(winner_user.id), True, total_winner_reward)
+            await log_battle_result(str(winner_user.id), "Battle Royal", "win")
+
+            # Everyone else gets loser reward
+            for player in all_players:
+                if player.id != winner_user.id:
+                    await GameplayDatabaseService.update_battle_stats(str(player.id), False, total_loser_reward)
+                    await log_battle_result(str(player.id), "Battle Royal", "loss")
+
+            # Get winner streak
+            winner_data = await GameplayDatabaseService.get_user_data(str(winner_user.id))
+            winner_streak = winner_data.get("battle_streak", 1) if isinstance(winner_data, dict) else 1
+
+            final_embed = discord.Embed(
+                title="`👑 BATTLE ROYAL FINAL RESULTS 👑`",
+                description=f"{winner_user.mention} is the **LAST WRESTLER STANDING!** 🎊",
+                color=discord.Color.gold()
+            )
+
+            rewards_text = f"• **Champion** {winner_user.mention}: {total_winner_reward:,} <:wcoin:1345744175068352543>\n"
+            for player in all_players:
+                if player.id != winner_user.id:
+                    rewards_text += f"• {player.mention}: {total_loser_reward:,} <:wcoin:1345744175068352543>\n"
+
+            final_embed.add_field(name="`💰 Rewards`", value=rewards_text, inline=False)
+            final_embed.add_field(
+                name="`🔥 Win Streak`",
+                value=f"{winner_user.mention} is on a `{winner_streak}` win streak!",
+                inline=False
+            )
+            final_embed.set_footer(text=f"Battle Royal completed • {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+            await channel.send(embed=final_embed)
+
+            celebration = random.choice([
+                "The Battle Royal champion has been crowned!",
+                "What a free-for-all! The champion stands tall!",
+                "An incredible display of survival and strategy!",
+                "The last one standing takes it all!",
+            ])
+            await channel.send(f"> {celebration}")
+
+        except Exception as e:
+            logger.error(f"Error handling royal results: {e}")
+            logger.error(traceback.format_exc())
+            await channel.send("An error occurred while determining the Battle Royal results.")
 
 async def setup(bot):
     await bot.add_cog(GamePlay(bot))

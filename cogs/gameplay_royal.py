@@ -2,250 +2,680 @@ import discord
 import asyncio
 import random
 import logging
+from typing import Optional, List, Tuple, Dict
 from .gameplay_utils import (
     CommentaryEngine,
     Fighter,
     Match,
     Team,
     STYLE_ADVANTAGE,
+    STYLE_EMOJIS,
+    TYPE_EMOJIS,
     MoveSelectView,
+    StrategySelectView,
+    ChainMoveSelectView,
+    get_chain_probability,
+    is_high_risk_move,
+    STRATEGIES,
     INACTIVITY_PENALTY,
+    INITIAL_MOVE_TIMEOUT,
 )
 from .gameplay_1v1 import GameplayDatabaseService
 
 logger = logging.getLogger(__name__)
 
+# --- Duplicated utilities (to avoid touching gameplay_1v1.py) ---
+LOCKUP_RULES = {"Strike": "Grapple", "Grapple": "Rest/Counter", "Rest/Counter": "Strike"}
+
+def create_progress_bar(current, max_val, length=10, filled_emoji="🟩", empty_emoji="⬜"):
+    if max_val <= 0: max_val = 1
+    percent = max(0.0, min(1.0, current / max_val))
+    filled_length = int(length * percent)
+    return filled_emoji * filled_length + empty_emoji * (length - filled_length)
+
+# --- Random events ---
+ROYAL_EVENTS = [
+    {"name": "🔥 DOUBLE DAMAGE!", "effect": "double_damage", "description": "All attacks this round deal double damage!"},
+    {"name": "💨 STAMINA DRAIN!", "effect": "stamina_drain", "description": "Everyone loses 15 stamina from exhaustion!"},
+    {"name": "📣 CROWD FAVORITE!", "effect": "crowd_boost", "description": "The fighter with the highest momentum gets +2 momentum!"},
+    {"name": "🪑 WEAPONS EVERYWHERE!", "effect": "weapon_boost", "description": "All weapons deal 50% more damage this round!"},
+    {"name": "🌩️ LIGHTS OUT!", "effect": "chaos", "description": "Random damage is applied to a random fighter!"},
+]
+
+
 class BattleRoyalHandler:
-    def __init__(self, bot, interaction, participants_data, match_type, participants: set):
+    def __init__(self, bot, interaction, teams_data, match_type, participants: Optional[set] = None):
         self.bot = bot
         self.ctx = interaction
         self.match_type = match_type
         self.commentary = CommentaryEngine()
-        self.participants = participants
+        self.participants = participants or set()
+        self.all_participants: List = []
 
-        self.all_participants = [user for user, card in participants_data]
-        self.teams = [Team([Fighter(user, card)]) for user, card in participants_data]
-        self.match = Match(self.teams, match_type)
-        self.active_fighters = [f for f in (team.active_fighter() for team in self.teams) if f]
+        # --- Result attributes (read by gameplay.py) ---
+        self.inactivity_outcome = False
+        self.inactivity_reason: Optional[str] = None
+        self.inactive_players: List[int] = []
+        self.forced_winner = None
+        self.winner_user = None
+        self.winner_fighter: Optional[Fighter] = None
+        self.placements: List[Fighter] = []  # Reverse order (last eliminated first)
 
+        # --- Build fighters ---
+        self.fighters: List[Fighter] = []
+        for user, card in teams_data:
+            self.all_participants.append(user)
+            fighter = Fighter(user, card)
+            self.fighters.append(fighter)
+
+        # Wrap in teams of 1 for Match compatibility
+        solo_teams = [Team([f]) for f in self.fighters]
+        self.match = Match(solo_teams, self.match_type)
+
+    # ──────────────────── Messaging helpers ────────────────────
+    async def _send(self, content=None, embed=None, view=None):
+        try:
+            return await self.ctx.channel.send(content=content, embed=embed, view=view)
+        except Exception as e:
+            logger.error(f"Failed to send channel message: {e}")
+
+    # ──────────────────── DM accessibility ────────────────────
+    async def _check_dm_accessibility(self) -> bool:
+        async def check(user):
+            try:
+                await user.send(
+                    embed=discord.Embed(description="Checking connection for Battle Royal...", color=discord.Color.green()),
+                    delete_after=1.0,
+                )
+                return True
+            except discord.Forbidden:
+                return False
+            except Exception:
+                return True
+
+        results = await asyncio.gather(*[check(u) for u in self.all_participants])
+        for user, ok in zip(self.all_participants, results):
+            if not ok:
+                await self._send(
+                    content=f"🚫 **Battle Canceled:** Cannot send DMs to {user.mention}."
+                )
+                return False
+        return True
+
+    # ──────────────────── Strategy selection ────────────────────
+    async def _setup_strategies(self):
+        async def get_strategy(user):
+            view = StrategySelectView(user.id)
+            try:
+                msg = await user.send("Choose your secret match strategy for the Battle Royal:", view=view)
+                view.message = msg
+                await view.wait()
+                return view.strategy
+            except discord.Forbidden:
+                return random.choice(["Chain Wrestler", "Aggressor", "Daredevil", "Powerhouse"])
+
+        strategies = await asyncio.gather(*[get_strategy(u) for u in self.all_participants])
+        for fighter, strategy in zip(self.fighters, strategies):
+            fighter.match_strategy = strategy
+
+        await self._send(embed=discord.Embed(
+            title="`🤫 Strategies Locked In`",
+            description="All fighters have secretly chosen their game plan!",
+            color=discord.Color.purple(),
+        ))
+
+    # ──────────────────── Main run loop ────────────────────
     async def run(self):
-        await self.send_battle_start()
-        
-        for fighter in self.active_fighters:
-            self.match.apply_environment_effects(fighter)
-        
+        if not await self._check_dm_accessibility():
+            self.inactivity_outcome = True
+            self.inactivity_reason = "Battle Royal canceled due to DM settings."
+            return
+
+        await self._setup_strategies()
+        if self.inactivity_outcome:
+            return
+
+        await self._send_battle_start()
+
+        # Environment effects
+        for f in self.fighters:
+            self.match.apply_environment_effects(f)
+
+        # Initial status
+        await self._send(embed=self._status_embed(1, title="`🔔 INITIAL STATUS`"))
+
         round_num = 1
-        while len([f for f in self.active_fighters if f.health > 0]) > 1:
-            await self.battle_round(round_num)
+        while self._alive_count() > 1:
+            if self.inactivity_outcome:
+                break
+            await self._battle_round(round_num)
             round_num += 1
-            self.active_fighters = [f for f in self.active_fighters if f.health > 0]
+            self.match.rounds = round_num - 1
 
-        # Send DMs first as the interaction might expire.
-        await self.send_battle_end_dms()
+        # Determine winner
+        if not self.inactivity_outcome:
+            alive = [f for f in self.fighters if f.health > 0]
+            if alive:
+                self.winner_fighter = alive[0]
+                self.winner_user = alive[0].user
+                await self._send(embed=self._grand_winner_embed(alive[0]))
 
-        if self.active_fighters:
-            winner = self.active_fighters[0]
-            await self.ctx.channel.send(embed=discord.Embed(
-                title=f"`🏆 {winner.name.upper()} WINS! 🏆`",
-                description=f"**{winner.user.mention} is the last one standing in the Battle Royal!**",
-                color=discord.Color.gold()
-            ))
+        await self._send_battle_end_dms()
 
+    def _alive_count(self):
+        return sum(1 for f in self.fighters if f.health > 0)
 
-    async def send_battle_end_dms(self):
-        """Notifies all participants via DM that the battle has concluded."""
-        end_message = (
-            f"**⚔️ Battle Royal End! ⚔️**\n\n"
-            f"The Battle Royal has concluded.\n"
+    def _alive_fighters(self):
+        return [f for f in self.fighters if f.health > 0]
+
+    # ──────────────────── Battle start ────────────────────
+    async def _send_battle_start(self):
+        embed = discord.Embed(
+            title="`👑 BATTLE ROYAL! 👑`",
+            description="**4 enter. 1 survives.** Last wrestler standing wins!",
+            color=discord.Color.dark_gold(),
+        )
+
+        for i, fighter in enumerate(self.fighters):
+            style = fighter.card.get("style", "Unknown")
+            style_e = STYLE_EMOJIS.get(style, "")
+            card_type = fighter.card.get("card_type", "Base")
+            type_e = TYPE_EMOJIS.get(card_type, "🅑")
+            embed.add_field(
+                name=f"#{i + 1} {fighter.name}",
+                value=(
+                    f"*({fighter.user.display_name})*\n"
+                    f"> Style: {style} {style_e} | Type: {type_e}\n"
+                    f"> OVR: {fighter.card.get('ovr', 70)} | SPD: {fighter.card.get('spd', 50)}\n"
+                    f"> Weapon: {fighter.weapon['name']} {fighter.weapon['emoji']}\n"
+                    f"> Booster: {fighter.booster['name']} {fighter.booster['emoji']}"
+                ),
+                inline=True,
+            )
+
+        env = self.match.environment
+        embed.add_field(
+            name="🏟️ Arena",
+            value=f"{env['name']} {env['emoji']}\n*{env['effect'].replace('_', ' ').title()} Effect Active*",
+            inline=False,
+        )
+        await self._send(embed=embed)
+
+    # ──────────────────── Battle end DMs ────────────────────
+    async def _send_battle_end_dms(self):
+        names = ", ".join([f"`{f.name}`" for f in self.fighters])
+        end_msg = (
+            f"**👑 Battle Royal End! 👑**\n\n"
+            f"The free-for-all between {names} has ended.\n"
             f"Check the results in the {self.ctx.channel.mention} channel!"
         )
         for user in self.all_participants:
             try:
-                await user.send(end_message)
+                await user.send(end_msg)
             except discord.Forbidden:
-                logger.warning(f"Could not send battle end DM to {user.name} ({user.id}). They may have DMs disabled.")
-                try:
-                    await self.ctx.channel.send(f"Could not send a DM to {user.mention}. Please check your privacy settings to allow DMs from server members.", ephemeral=True)
-                except Exception as e:
-                    logger.error(f"Failed to send DM failure notice to channel for user {user.id}: {e}")
+                logger.warning(f"Could not DM {user.name} ({user.id}) for battle end.")
 
-
-    async def battle_round(self, round_num):
-        await self.ctx.followup.send(embed=self.battle_royal_status_embed(round_num))
-
-        booster_messages = []
-        if round_num in (2, 3):
-            for fighter in self.active_fighters:
-                 if not fighter.booster_used:
-                    msg, ok = fighter.use_booster()
-                    if ok: booster_messages.append(msg)
-
-        tasks = [self.get_player_move(fighter, round_num) for fighter in self.active_fighters]
-        player_moves = await asyncio.gather(*tasks)
-
-        if await self.handle_inactivity(player_moves):
+    # ──────────────────── Single round ────────────────────
+    async def _battle_round(self, round_num):
+        alive = self._alive_fighters()
+        if len(alive) < 2:
             return
 
-        round_actions = []
-        random.shuffle(player_moves) 
-        valid_targets = [data['fighter'] for data in player_moves if data['fighter'].health > 0]
+        # --- Random event (10% chance) ---
+        active_event = None
+        if random.random() < 0.10:
+            active_event = random.choice(ROYAL_EVENTS)
+            await self._send(embed=discord.Embed(
+                title=f"⚡ {active_event['name']}",
+                description=active_event["description"],
+                color=discord.Color.from_rgb(255, 100, 0),
+            ))
+            # Apply pre-round effects
+            if active_event["effect"] == "stamina_drain":
+                for f in alive:
+                    f.stamina = max(0, f.stamina - 15)
+            elif active_event["effect"] == "crowd_boost":
+                best = max(alive, key=lambda f: f.momentum)
+                best.adjust_momentum(2)
+                await self._send(embed=discord.Embed(
+                    description=f"📣 The crowd rallies behind **{best.name}**! (+2 Momentum)", color=discord.Color.gold()
+                ))
+            elif active_event["effect"] == "chaos":
+                victim = random.choice(alive)
+                chaos_dmg = random.randint(50, 150)
+                victim.health -= chaos_dmg
+                await self._send(embed=discord.Embed(
+                    description=f"🌩️ A lighting rig falls on **{victim.name}**! (-{chaos_dmg} HP)", color=discord.Color.dark_grey()
+                ))
 
-        for move_data in player_moves:
-            attacker = move_data['fighter']
-            if attacker.health <= 0: continue
+        # --- Final Showdown announcement ---
+        if len(alive) == 2:
+            await self._send(embed=discord.Embed(
+                title="🔥 FINAL SHOWDOWN! 🔥",
+                description=f"Only **{alive[0].name}** and **{alive[1].name}** remain!\n*The crowd is on their feet!*",
+                color=discord.Color.from_rgb(220, 20, 60),
+            ))
 
-            possible_targets = [t for t in valid_targets if t != attacker]
-            if not possible_targets: continue
-            
-            target = random.choice(possible_targets)
-            action_text = self.execute_attack(attacker, target, move_data)
-            round_actions.append(action_text)
+        # --- Boosters in rounds 2-3 ---
+        booster_messages = []
+        if round_num in (2, 3):
+            for f in alive:
+                if not f.booster_used:
+                    msg, ok = f.use_booster()
+                    if ok:
+                        booster_messages.append(msg)
 
-        await self.send_round_results(round_num, round_actions, booster_messages)
+        # --- Random pairing for lockups ---
+        random.shuffle(alive)
+        pairs = []
+        for i in range(0, len(alive) - 1, 2):
+            pairs.append((alive[i], alive[i + 1]))
+        # If odd number alive, last fighter gets a bye (no pairing)
+        unpaired = alive[-1] if len(alive) % 2 != 0 else None
 
-        for fighter in list(self.active_fighters):
-             if fighter.health <= 0:
-                 await self.ctx.followup.send(f"**{fighter.name} has been eliminated!**")
-                 self.active_fighters.remove(fighter)
-
-
-    def execute_attack(self, attacker, target, move_data):
-        selected_idx = move_data['selected']
-        moves = attacker.card.get("moves", [])
-        
-        if selected_idx == -1: move = {"name": "Inactive"}
-        elif selected_idx == 0: move = {"name": "Guard"}
-        else: move = moves[selected_idx - 1]
-
-        is_guarded = getattr(target, 'is_guarding', False)
-        damage, crit, weapon_used, stam_loss, reflected, guard_used, is_finisher = attacker.attack(
-            selected_idx - 1 if isinstance(selected_idx, int) else -1, move, target, self.match.environment, is_guarded=is_guarded)
-
-        style_msg = ""
-        s_att, s_def = attacker.card.get('style', 'Unknown'), target.card.get('style', 'Unknown')
-        if STYLE_ADVANTAGE.get(s_att) == s_def:
-            damage = int(damage * 1.15); style_msg = "Style advantage!"
-        elif STYLE_ADVANTAGE.get(s_def) == s_att:
-            damage = int(damage * 0.9); style_msg = "Style disadvantage."
-        
-        # LOGIC AMENDMENT: OVR Advantage System
-        # This new block calculates and applies a damage modifier based on OVR.
-        ovr_attacker = attacker.card.get('ovr', 70)
-        ovr_target = target.card.get('ovr', 70)
-        ovr_diff = ovr_attacker - ovr_target
-        ovr_modifier = max(min(ovr_diff * 0.0075, 0.20), -0.20) # 0.75% per point, capped at 20%
-        damage = int(damage * (1 + ovr_modifier))
-
-        if ovr_modifier > 0.05:
-             if style_msg: style_msg += " (OVR Adv!)"
-             else: style_msg = "OVR advantage!"
-        # END OF LOGIC AMENDMENT
-
-        if reflected > 0: attacker.health -= reflected
-        target.health -= damage
-        
-        attacker.update_momentum(damage, 0)
-        if crit or is_finisher: attacker.build_crowd_excitement(15)
-        if not guard_used: attacker.recover_stamina()
-
-        commentary = self.commentary.get_move_commentary(
-            attacker.user.mention, attacker.name, move['name'], damage, crit, style_msg, guard_used, reflected)
-        
-        commentary = f"{commentary} (on {target.name})"
-        if weapon_used: commentary += f" (Used {attacker.weapon['name']})"
-            
-        return commentary
-
-
-    async def get_player_move(self, fighter, round_num):
-        view = MoveSelectView(
-            fighter.card.get("moves", []),
-            fighter.user.id,
-            fighter.user.id,
-            fighter.used_moves,
-            fighter.special_moves_left,
-            fighter.guard_cooldown_remaining,
-            can_tag=False
-        )
-        try:
+        # --- Send move selection DMs concurrently ---
+        views: Dict[Fighter, MoveSelectView] = {}
+        async def send_move_dm(fighter, rn):
+            view = MoveSelectView(fighter, fighter.user.id, can_tag=False)
+            views[fighter] = view
             try:
-                msg = await fighter.user.send(f"**Round {round_num}** - Choose your move in the Battle Royal!", view=view)
+                embed = discord.Embed(
+                    title=f"`⚔️ BATTLE ROYAL: ROUND {rn}`",
+                    description=f"*{self._alive_count()} fighters remain. Choose wisely.*",
+                    color=discord.Color.from_rgb(255, 215, 0),
+                )
+                embed.add_field(name="🔥 Strike", value="> **Beats Grapple**", inline=True)
+                embed.add_field(name="🤼 Grapple", value="> **Beats Rest**", inline=True)
+                embed.add_field(name="💤 Rest/Counter", value="> **Beats Strike**", inline=True)
+                embed.add_field(name="🗣️ Taunt", value="**Risk/Reward:** Momentum or punishment.", inline=False)
+                embed.set_footer(text=f"⏳ {int(INITIAL_MOVE_TIMEOUT)}s Time Limit | ⚠️ Inactivity Penalty: -25% HP")
+
+                msg = await fighter.user.send(embed=embed, view=view)
+                view.message = msg
+                await view.wait()
             except discord.Forbidden:
-                await self.ctx.channel.send(f"{fighter.user.mention}, I can't send you a DM to select a move. Please check your privacy settings.", ephemeral=True)
-                raise # Re-raise to be caught by the outer try
-            view.message = msg
-            await view.wait()
-            return {'fighter': fighter, 'selected': view.selected_move, 'timed_out': view.selected_move == -1}
-        except discord.Forbidden:
-            return {'fighter': fighter, 'selected': -1, 'timed_out': True}
+                logger.warning(f"Cannot DM {fighter.user.display_name}, treating as AFK.")
+                view.selected_move_index = -1
 
-    async def handle_inactivity(self, player_moves):
-        for move_data in player_moves:
-            fighter = move_data['fighter']
-            if fighter.health <= 0: continue
+        await asyncio.gather(*[send_move_dm(f, round_num) for f in alive])
 
-            if move_data['timed_out']:
-                fighter.afk_counter += 1
-                if fighter.afk_counter < 2:
-                    penalty = int(fighter.max_health * 0.25)
-                    fighter.health -= penalty
-                    fighter.penalize_for_inactivity()
-                    await self.ctx.followup.send(f"**{fighter.user.mention}** was inactive and loses **{penalty} HP**!")
+        # --- AFK handling ---
+        for f in alive:
+            view = views.get(f)
+            if view and view.timed_out:
+                f.afk_counter += 1
+                if f.afk_counter >= 2:
+                    f.health = 0
+                    await GameplayDatabaseService.apply_inactivity_penalty(str(f.user.id), INACTIVITY_PENALTY)
+                    self.placements.insert(0, f)
+                    await self._send(embed=discord.Embed(
+                        description=f"⏳ **{f.name}** forfeited due to inactivity and is ELIMINATED!", color=discord.Color.red()
+                    ))
                 else:
-                    fighter.health = 0
-                    await GameplayDatabaseService.apply_inactivity_penalty(str(fighter.user.id), INACTIVITY_PENALTY)
+                    penalty = int(f.max_health * 0.25)
+                    f.health -= penalty
+                    f.penalize_for_inactivity()
+                    await self._send(embed=discord.Embed(
+                        description=f"⚠️ **{f.user.mention}** ran out of time! **-{penalty} HP Penalty**!", color=discord.Color.red()
+                    ))
+            elif view:
+                f.afk_counter = 0
+
+        # Refresh alive list after forfeits
+        alive = self._alive_fighters()
+        if len(alive) < 2:
+            return
+
+        # --- Extract selections ---
+        for f in alive:
+            view = views.get(f)
+            if view:
+                f.current_approach = getattr(view, "selected_approach", None)
+                f.is_taunting = f.current_approach == "Taunt"
+                f.selected_finisher = getattr(view, "selected_finisher", False)
+                f.selected_move_index = getattr(view, "selected_move_index", -1)
+
+        # --- Process pairs for lockups ---
+        round_results = []
+        for f1, f2 in pairs:
+            if f1.health <= 0 or f2.health <= 0:
+                continue
+            result = await self._resolve_pair(round_num, f1, f2, active_event, booster_messages)
+            round_results.append(result)
+
+        # If unpaired fighter, they attack a random alive fighter
+        if unpaired and unpaired.health > 0:
+            alive_targets = [f for f in self._alive_fighters() if f != unpaired]
+            if alive_targets:
+                target = random.choice(alive_targets)
+                await self._send(embed=discord.Embed(
+                    description=f"**{unpaired.name}** catches **{target.name}** off guard!", color=discord.Color.teal()
+                ))
+                result = await self._resolve_pair(round_num, unpaired, target, active_event, booster_messages)
+                round_results.append(result)
+
+        # --- Elimination check ---
+        newly_eliminated = []
+        for f in self.fighters:
+            if f.health <= 0 and f not in self.placements:
+                self.placements.insert(0, f)
+                newly_eliminated.append(f)
+
+        for f in newly_eliminated:
+            position = self._alive_count() + len([p for p in self.placements if p != f]) + 1
+            embed = discord.Embed(
+                title="💀 ELIMINATION!",
+                description=f"**{f.name}** ({f.user.display_name}) has been eliminated from the Battle Royal!",
+                color=discord.Color.dark_red(),
+            )
+            embed.add_field(name="Eliminated by", value="Combat", inline=True)
+            embed.add_field(name="Fighters Remaining", value=str(self._alive_count()), inline=True)
+            await self._send(embed=embed)
+
+        # --- Round status ---
+        if self._alive_count() > 1:
+            await self._send(embed=self._status_embed(round_num))
+
+    # ──────────────────── Pair resolution ────────────────────
+    async def _resolve_pair(self, round_num, f1: Fighter, f2: Fighter, event=None, booster_msgs=None):
+        """Resolve a lockup between two fighters, then attacks, then chain moves."""
+        p1_approach = f1.current_approach
+        p2_approach = f2.current_approach
+
+        lockup_winner: Optional[Fighter] = None
+        lockup_loser: Optional[Fighter] = None
+        is_collision = False
+
+        if not p1_approach or not p2_approach:
+            pass  # No lockup
+        elif p1_approach == p2_approach:
+            is_collision = True
+            await self._send(embed=discord.Embed(
+                description=f"💫 **Collision!** {f1.name} and {f2.name} both chose {p1_approach}!", color=discord.Color.light_grey()
+            ))
+        elif LOCKUP_RULES.get(p1_approach) == p2_approach:
+            lockup_winner, lockup_loser = f1, f2
+            await self._send(embed=discord.Embed(
+                description=f"🔒 **{f1.name}'s {p1_approach}** beats **{f2.name}'s {p2_approach}**!", color=discord.Color.blue()
+            ))
+        elif LOCKUP_RULES.get(p2_approach) == p1_approach:
+            lockup_winner, lockup_loser = f2, f1
+            await self._send(embed=discord.Embed(
+                description=f"🔒 **{f2.name}'s {p2_approach}** beats **{f1.name}'s {p1_approach}**!", color=discord.Color.blue()
+            ))
+
+        # --- Lockup winner benefits ---
+        if lockup_winner and lockup_loser:
+            lockup_winner.adjust_momentum(1)
+
+            # Style advantage bonus
+            w_style = lockup_winner.card.get("style")
+            l_style = lockup_loser.card.get("style")
+            if w_style and STYLE_ADVANTAGE.get(w_style) == l_style:
+                lockup_winner.adjust_momentum(1)
+                await self._send(embed=discord.Embed(
+                    description=f"✨ **{lockup_winner.name}** gains extra momentum — **Style Advantage!**", color=discord.Color.gold()
+                ))
+
+            # Rest/Counter special
+            powerhouse = STRATEGIES.get("Powerhouse", {})
+            if lockup_winner.current_approach == "Rest/Counter":
+                lockup_winner.recover_stamina()
+                lockup_winner.adjust_momentum(1)
+                if lockup_loser.current_approach == "Strike":
+                    await self._send(embed=discord.Embed(
+                        description=f"💤 **{lockup_winner.name}** dodges and recovers!", color=discord.Color.green()
+                    ))
+                elif lockup_loser.current_approach == "Grapple":
+                    counter_dmg = random.randint(50, 100)
+                    if lockup_loser.match_strategy == "Powerhouse" and powerhouse.get("counter_damage_reduction"):
+                        counter_dmg = int(counter_dmg * (1 - powerhouse.get("counter_damage_reduction", 0)))
+                    lockup_loser.health -= counter_dmg
+                    lockup_loser.adjust_momentum(-1)
+                    await self._send(embed=discord.Embed(
+                        description=f"🔄 **{lockup_winner.name}** counters for {counter_dmg} damage!", color=discord.Color.blue()
+                    ))
+
+            # --- Chain move opportunity ---
+            winner_spd = lockup_winner.card.get("spd", 0)
+            loser_spd = lockup_loser.card.get("spd", 0)
+            chain_chance = get_chain_probability(winner_spd, loser_spd)
+
+            if random.random() < chain_chance:
+                await self._send(embed=discord.Embed(
+                    description=f"⚡ **{lockup_winner.name}** chains a follow-up move!", color=discord.Color.blue()
+                ))
+
+                chain_view = ChainMoveSelectView(lockup_winner, lockup_winner.user.id)
+                try:
+                    chain_msg = await lockup_winner.user.send(
+                        embed=discord.Embed(title="⚡ Chain Opportunity!", description="Quick! Choose a follow-up move!", color=discord.Color.blue()),
+                        view=chain_view,
+                    )
+                    chain_view.message = chain_msg
+                    await chain_view.wait()
+                except discord.Forbidden:
+                    chain_view.selected_move_index = -1
+
+                if chain_view.selected_move_index != -1:
+                    c_idx = chain_view.selected_move_index
+                    c_move = lockup_winner.card.get("moves", [])[c_idx]
+                    c_damage, c_crit, _, _, _ = lockup_winner.attack(
+                        c_idx, c_move, lockup_loser, self.match.environment, is_guarded=False, damage_scale=0.6
+                    )
+                    # Scaling
+                    c_damage = int(c_damage * (1.0 + lockup_winner.momentum * 0.05))
+                    ovr_diff = lockup_winner.card.get("ovr", 70) - lockup_loser.card.get("ovr", 70)
+                    c_damage = int(c_damage * (1 + max(min(ovr_diff * 0.0075, 0.20), -0.20)))
+
+                    if event and event["effect"] == "double_damage":
+                        c_damage *= 2
+
+                    lockup_loser.health -= c_damage
+                    lockup_winner.adjust_momentum(1)
+
+                    chain_s = self.commentary.get_move_commentary(lockup_winner, lockup_loser, c_move, c_damage, c_crit, "win", is_chain=True)
+                    await self._send(embed=discord.Embed(
+                        description=f"⛓️ **CHAIN!** {chain_s}", color=discord.Color.blue()
+                    ))
+
+                    chain_strat = STRATEGIES.get("Chain Wrestler", {})
+                    if lockup_winner.match_strategy == "Chain Wrestler" and chain_strat.get("chain_momentum_bonus"):
+                        lockup_winner.adjust_momentum(chain_strat.get("chain_momentum_bonus", 0))
+
+        # --- Simplified finisher check ---
+        for attacker, defender in [(f1, f2), (f2, f1)]:
+            if attacker.momentum >= 5 and getattr(attacker, "selected_finisher", False) and attacker.health > 0 and defender.health > 0:
+                result = await self._resolve_finisher(attacker, defender)
+                if result:
+                    return  # Defender eliminated
+
+        # --- Execute main attacks (random target already assigned via pairing) ---
+        for attacker, defender in [(f1, f2), (f2, f1)]:
+            if attacker.health <= 0 or defender.health <= 0:
+                continue
+
+            move_idx = attacker.selected_move_index
+            if move_idx == -1 and attacker.current_approach != "Taunt":
+                continue
+
+            moves_list = attacker.card.get("moves", [])
+
+            # Taunt handling
+            if attacker.current_approach == "Taunt":
+                if defender.momentum > attacker.momentum:
+                    attacker.health -= 50
+                    attacker.adjust_momentum(-1)
+                    await self._send(embed=discord.Embed(
+                        description=f"😲 **{attacker.name}** taunts but gets caught! **CRITICAL MISTAKE!**", color=discord.Color.red()
+                    ))
+                else:
+                    attacker.adjust_momentum(1)
+                    attacker.stamina = min(100, attacker.stamina + 10)
+                    await self._send(embed=discord.Embed(
+                        description=f"🗣️ **{attacker.name}** plays to the crowd! (+1 Momentum)", color=discord.Color.gold()
+                    ))
+                continue
+
+            move_data = moves_list[move_idx] if isinstance(move_idx, int) and 0 <= move_idx < len(moves_list) else {"name": "Inactive"}
+
+            # Stamina cost
+            base_stam = random.randint(8, 15)
+            if isinstance(move_idx, int) and move_idx == 4:
+                base_stam += random.randint(5, 10)
+            stam_cost = base_stam
+
+            if attacker.match_strategy:
+                strat = STRATEGIES.get(attacker.match_strategy, {})
+                if attacker.match_strategy == "Aggressor":
+                    stam_cost = max(1, stam_cost - strat.get("stamina_cost_reduction", 0))
+                elif attacker.match_strategy == "Daredevil" and is_high_risk_move(move_data.get("name", "")):
+                    stam_cost += strat.get("stamina_penalty", 0)
+                    attacker.adjust_momentum(strat.get("high_risk_momentum", 0))
+
+            attacker.stamina = max(0, attacker.stamina - stam_cost)
+
+            damage, crit, weapon_used, reflected, is_finisher = attacker.attack(
+                move_idx if isinstance(move_idx, int) else -1, move_data, defender, self.match.environment,
+                is_guarded=(defender.current_approach == "Rest/Counter")
+            )
+
+            # Damage scaling
+            damage = int(damage * (1.0 + attacker.momentum * 0.05))
+            ovr_diff = attacker.card.get("ovr", 70) - defender.card.get("ovr", 70)
+            damage = int(damage * (1 + max(min(ovr_diff * 0.0075, 0.20), -0.20)))
+
+            # Event: double damage
+            if event and event["effect"] == "double_damage":
+                damage *= 2
+
+            # Event: weapon boost
+            if event and event["effect"] == "weapon_boost" and weapon_used:
+                damage = int(damage * 1.5)
+
+            if reflected > 0:
+                attacker.health -= reflected
+            defender.health -= damage
+
+            # Momentum gain
+            attacker.adjust_momentum(damage // 100)
+            attacker.recover_stamina()
+
+            # Commentary
+            lockup_res = "loss"
+            if lockup_winner == attacker:
+                lockup_res = "win"
+            elif is_collision:
+                lockup_res = "collision"
+            if attacker.current_approach == "Rest/Counter" and lockup_res == "win":
+                lockup_res = "counter"
+
+            commentary = self.commentary.get_move_commentary(attacker, defender, move_data, damage, crit, lockup_res)
+            prefix = "💥" if crit else "👊"
+            if is_finisher: prefix = "☠️"
+
+            result_embed = discord.Embed(
+                description=f"{prefix} **{attacker.name}** → **{defender.name}**: {commentary}", color=discord.Color.blue()
+            )
+            if weapon_used:
+                result_embed.set_footer(text=f"⚔️ Used {attacker.weapon['name']}!")
+            await self._send(embed=result_embed)
+
+        # --- End-of-round housekeeping ---
+        for f in self._alive_fighters():
+            f.recover_stamina()
+
+        self.match.update_crowd_level(5)
+
+    # ──────────────────── Simplified finisher ────────────────────
+    async def _resolve_finisher(self, attacker: Fighter, defender: Fighter) -> bool:
+        finisher_moves = attacker.card.get("moves", [])
+        if len(finisher_moves) < 5:
+            return False
+        finisher_move = finisher_moves[4]
+
+        f_damage, f_crit, _, _, _ = attacker.attack(
+            4, finisher_move, defender, self.match.environment, is_guarded=False
+        )
+
+        f_damage = int(f_damage * (1.0 + attacker.momentum * 0.05))
+        ovr_diff = attacker.card.get("ovr", 70) - defender.card.get("ovr", 70)
+        f_damage = int(f_damage * (1 + max(min(ovr_diff * 0.0075, 0.20), -0.20)))
+
+        defender.health -= f_damage
+
+        action_desc = self.commentary.get_move_commentary(attacker, defender, finisher_move, f_damage, f_crit, "win")
+        await self._send(embed=discord.Embed(
+            description=f"💥 {action_desc}", color=discord.Color.dark_red()
+        ))
+
+        # Stat check
+        attacker_power = attacker.stamina + (attacker.momentum * 20) + random.randint(0, 50)
+        defender_power = max(0, defender.health) + defender.stamina + random.randint(0, 30)
+
+        if attacker_power > defender_power or defender.health <= 0:
+            defender.health = 0
+            await self._send(embed=discord.Embed(
+                title="🚨 PIN SUCCESSFUL! 🚨",
+                description=f"**1... 2... 3!** {attacker.name} pins {defender.name} with the **{finisher_move['name']}**!",
+                color=discord.Color.from_rgb(220, 20, 60),
+            ))
+            return True
+        else:
+            penalty = int(defender.health * 0.10)
+            defender.health = max(1, defender.health - penalty)
+            attacker.momentum = 1
+            defender.momentum = 1
+            await self._send(embed=discord.Embed(
+                title="💥 KICK OUT!",
+                description=f"**{defender.name}** kicks out at 2! (-{penalty} HP)",
+                color=discord.Color.orange(),
+            ))
+            return False
+
+    # ──────────────────── Embed builders ────────────────────
+    def _status_embed(self, round_num, title=None):
+        embed_title = title if title else f"`🔔 ROUND {round_num} STATUS`"
+        e = discord.Embed(title=embed_title, color=discord.Color.brand_green())
+
+        for fighter in self.fighters:
+            if fighter.health > 0:
+                indicator = "🟢"
             else:
-                fighter.afk_counter = 0
+                indicator = "💀"
 
-        if not any(f['fighter'].health > 0 for f in player_moves):
-             await self.ctx.followup.send("Battle Royal canceled due to inactivity from all remaining players. Penalties applied.")
-             return True
-        return False
+            hp_bar = create_progress_bar(max(0, fighter.health), fighter.max_health, length=8, filled_emoji="🟩", empty_emoji="⬛")
+            stm_bar = create_progress_bar(fighter.stamina, 100, length=6, filled_emoji="⚡", empty_emoji="⚫")
+            mom_bar = "🔥" * fighter.momentum + "⚪" * (5 - fighter.momentum)
 
-    async def send_round_results(self, round_num, actions, boosters):
-        embed = discord.Embed(title=f"`ROUND {round_num} RESULTS`", color=discord.Color.blue())
-        
-        if actions:
-            clean_actions = [a.replace('**', '').replace('*', '') for a in actions]
-            embed.add_field(name="`🎬 Actions`", value="```yaml\n- " + "\n- ".join(clean_actions) + "\n```", inline=False)
-        
-        if boosters:
-            clean_boosters = ["🧪 " + b.replace('**', '') for b in boosters]
-            embed.add_field(name="`⚙️ Equipment Used`", value="```yaml\n- " + "\n- ".join(clean_boosters) + "\n```", inline=False)
-            
-        await self.ctx.followup.send(embed=embed)
+            value = (
+                f"HP: `{hp_bar} {max(0, fighter.health)}/{fighter.max_health}`\n"
+                f"STM: `{stm_bar} {fighter.stamina}/100`\n"
+                f"MOM: `{mom_bar}`"
+            )
 
+            e.add_field(name=f"{indicator} **{fighter.name}**", value=value, inline=True)
 
-    async def send_battle_start(self):
-        embed = discord.Embed(
-            title=f"`💥 BATTLE ROYAL BEGINS! 💥`",
-            description="**Last one standing wins!**",
-            color=discord.Color.red()
+        e.set_footer(text=f"Fighters Remaining: {self._alive_count()}")
+        return e
+
+    def _grand_winner_embed(self, winner: Fighter):
+        e = discord.Embed(
+            title="👑 BATTLE ROYAL CHAMPION! 👑",
+            description=(
+                f"🎊 **{winner.name}** ({winner.user.mention}) is the LAST WRESTLER STANDING!\n\n"
+                f"*An incredible display of endurance, strategy, and raw power!*"
+            ),
+            color=discord.Color.gold(),
         )
-        
-        players_text = "\n".join([f"• {fighter.name} ({fighter.user.display_name})" for fighter in self.active_fighters])
-        embed.add_field(name="**Participants**", value=f"```\n{players_text}\n```", inline=False)
-        
-        embed.add_field(
-            name="**🏟️ Environment**",
-            value=f"**{self.match.environment['name']}**\n"
-                  f"*{self.match.environment['effect'].replace('_', ' ').title()} Effect Active*",
-            inline=False
+        e.add_field(
+            name="📊 Final Stats",
+            value=(
+                f"**HP:** {max(0, winner.health)}/{winner.max_health}\n"
+                f"**Stamina:** {winner.stamina}/100\n"
+                f"**Momentum:** {'🔥' * winner.momentum}\n"
+                f"**Strategy:** {winner.match_strategy}"
+            ),
+            inline=False,
         )
-        await self.ctx.followup.send(embed=embed)
-
-    def battle_royal_status_embed(self, round_num):
-        embed = discord.Embed(title=f"`BATTLE ROYAL - ROUND {round_num} STATUS`", color=discord.Color.gold())
-        
-        status_text = ""
-        for fighter in self.active_fighters:
-            status_text += f"🟢 {fighter.name}: HP {max(0, fighter.health)}/{fighter.max_health} | STM: {fighter.stamina} | EXC: {fighter.crowd_excitement}\n"
-        
-        embed.description = f"```\n{status_text}```"
-        
-        embed.add_field(
-            name="**🏟️ Environment**",
-            value=f"**{self.match.environment['name']}** | Crowd Level: {self.match.crowd_level}/100",
-            inline=False
-        )
-        return embed
+        return e
