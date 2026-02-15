@@ -37,7 +37,7 @@ class LFAM(commands.Cog):
     
     @app_commands.command(
         name="lfam",
-        description="🔔 Looking for a match! Ping wrestlers who are ready to rumble!"
+        description="Looking for a match! Ping wrestlers who are ready to rumble."
     )
     async def lfam(self, interaction: discord.Interaction):
         """Main LFAM command - announce you're looking for a match!"""
@@ -156,7 +156,7 @@ class LFAM(commands.Cog):
     
     @app_commands.command(
         name="setlfamrole",
-        description="⚙️ [ADMIN] Set the role to be pinged when someone uses /lfam"
+        description="Set the role to be pinged when someone uses /lfam."
     )
     @app_commands.describe(role="The role to ping for match requests")
     @app_commands.checks.has_permissions(manage_guild=True)
@@ -205,7 +205,7 @@ class LFAM(commands.Cog):
     
     @app_commands.command(
         name="getlfamrole",
-        description="🔍 Check which role is currently configured for LFAM"
+        description="Check which role is currently configured for LFAM."
     )
     async def getlfamrole(self, interaction: discord.Interaction):
         """Check the current LFAM role configuration."""
@@ -274,7 +274,7 @@ class LFAM(commands.Cog):
     
     @app_commands.command(
         name="removelfamrole",
-        description="🗑️ [ADMIN] Remove the LFAM role configuration"
+        description="Remove the LFAM role configuration."
     )
     @app_commands.checks.has_permissions(manage_guild=True)
     async def removelfamrole(self, interaction: discord.Interaction):
