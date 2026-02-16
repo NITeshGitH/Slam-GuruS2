@@ -8,7 +8,8 @@ from typing import Optional
 from db import db
 from .gameplay_utils import (
     CommentaryEngine, Fighter, Team, Match, MoveSelectView, StrategySelectView, ChainMoveSelectView, get_chain_probability,
-    STYLE_EMOJIS, TYPE_EMOJIS, STYLE_ADVANTAGE, INACTIVITY_PENALTY, is_high_risk_move, STRATEGIES, INITIAL_MOVE_TIMEOUT
+    STYLE_EMOJIS, TYPE_EMOJIS, STYLE_ADVANTAGE, INACTIVITY_PENALTY, is_high_risk_move, STRATEGIES, INITIAL_MOVE_TIMEOUT,
+    PIN_TIMEOUT
 )
 
 def create_progress_bar(current, max_val, length=10, filled_emoji="🟩", empty_emoji="⬜"):
@@ -82,13 +83,27 @@ class GameplayDatabaseService:
 
 class PinView(discord.ui.View):
     def __init__(self, handler: 'BattleRoundHandler', attacker_id: int, defender_id: int):
-        super().__init__(timeout=60.0)
+        super().__init__(timeout=PIN_TIMEOUT + 10.0)  # Slightly longer than the sleep to avoid premature timeout
         self.handler = handler
         self.attacker_id = attacker_id
         self.defender_id = defender_id
         self.last_click = {}
+        self.message: discord.Message | None = None
 
-    @discord.ui.button(label="Cover", style=discord.ButtonStyle.green)
+    async def _update_button_labels(self, interaction: discord.Interaction):
+        """Update button labels with current click counts."""
+        for item in self.children:
+            if isinstance(item, discord.ui.Button):
+                if item.custom_id == "cover_btn":
+                    item.label = f"Cover ({self.handler.pin_attacker_inputs})"
+                elif item.custom_id == "kickout_btn":
+                    item.label = f"Kick Out ({self.handler.pin_defender_inputs})"
+        try:
+            await interaction.response.edit_message(view=self)
+        except discord.HTTPException:
+            await interaction.response.defer()
+
+    @discord.ui.button(label="Cover (0)", style=discord.ButtonStyle.green, custom_id="cover_btn")
     async def cover_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id == self.attacker_id:
             # Rate Limit: Max 10 clicks per second (approx)
@@ -100,11 +115,11 @@ class PinView(discord.ui.View):
             self.last_click[interaction.user.id] = now
             
             self.handler.pin_attacker_inputs += 1
-            await interaction.response.defer()
+            await self._update_button_labels(interaction)
         else:
             await interaction.response.send_message("Only the attacker can cover!", ephemeral=True)
 
-    @discord.ui.button(label="Kick Out", style=discord.ButtonStyle.red)
+    @discord.ui.button(label="Kick Out (0)", style=discord.ButtonStyle.red, custom_id="kickout_btn")
     async def kickout_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id == self.defender_id:
             # Rate Limit
@@ -116,7 +131,7 @@ class PinView(discord.ui.View):
             self.last_click[interaction.user.id] = now
 
             self.handler.pin_defender_inputs += 1
-            await interaction.response.defer()
+            await self._update_button_labels(interaction)
         else:
             await interaction.response.send_message("Only the defender can kick out!", ephemeral=True)
 
@@ -228,12 +243,13 @@ class BattleRoundHandler:
             ),
             color=discord.Color.from_rgb(220, 20, 60)
         )
-        embed.set_footer(text="You have 45 seconds! SPAM THOSE BUTTONS!")
+        embed.set_footer(text=f"You have {int(PIN_TIMEOUT)} seconds! SPAM THOSE BUTTONS!")
         
         view = PinView(self, attacker.user.id, defender.user.id)
         ping_msg = f"{attacker.user.mention} {defender.user.mention}"
         msg = await self._send_channel_message(content=ping_msg, embed=embed, view=view)
-        await asyncio.sleep(45.0)
+        view.message = msg
+        await asyncio.sleep(PIN_TIMEOUT)
 
         self.pin_mini_game_active = False
 
