@@ -734,6 +734,116 @@ class ConfirmBattleView(View):
             except discord.NotFound: pass
 
 
+class TeamConfirmView(View):
+    """A single-embed confirmation view for team/royal battles.
+    
+    All tagged players must accept before wrestler selection DMs are sent.
+    The caller is auto-confirmed. The embed updates live to show status.
+    """
+    MATCH_LABELS = {
+        "2v2": "⚔️ 2v2 TAG TEAM",
+        "3v3": "⚔️ 3v3 TEAM WARFARE",
+        "battle_royal": "👑 BATTLE ROYAL",
+    }
+
+    def __init__(self, caller: Union[discord.User, discord.Member],
+                 invited: List[Union[discord.User, discord.Member]],
+                 match_type: str):
+        super().__init__(timeout=BATTLE_TIMEOUT)
+        self.caller = caller
+        self.invited = invited  # everyone except the caller
+        self.match_type = match_type
+        self.confirmed: set = set()           # user ids who accepted
+        self.all_confirmed: bool = False
+        self.declined_by: Optional[Union[discord.User, discord.Member]] = None
+        self.message: Optional[discord.Message] = None
+
+        # Caller is auto-confirmed
+        self.confirmed.add(caller.id)
+
+        accept_btn = Button(style=discord.ButtonStyle.green, label="Accept",
+                            emoji="✅", custom_id="team_confirm_accept")
+        accept_btn.callback = self._accept
+        self.add_item(accept_btn)
+
+        decline_btn = Button(style=discord.ButtonStyle.gray, label="Decline",
+                             emoji="❎", custom_id="team_confirm_decline")
+        decline_btn.callback = self._decline
+        self.add_item(decline_btn)
+
+    # --- helpers ---
+    def _build_embed(self, *, footer_override: Optional[str] = None) -> discord.Embed:
+        label = self.MATCH_LABELS.get(self.match_type, "⚔️ BATTLE")
+        embed = discord.Embed(
+            title=f"`{label}`",
+            description=f"{self.caller.mention} is rallying the troops!",
+            color=discord.Color.gold(),
+        )
+        lines: list[str] = []
+        all_players = [self.caller] + self.invited
+        for p in all_players:
+            status = "✅" if p.id in self.confirmed else "⏳"
+            tag = " `(host)`" if p.id == self.caller.id else ""
+            lines.append(f"{status}  {p.mention}{tag}")
+        embed.add_field(name="Participants", value="\n".join(lines), inline=False)
+        embed.set_footer(text=footer_override or "Everyone must accept within 60 seconds")
+        return embed
+
+    def _disable_all(self):
+        for item in self.children:
+            if isinstance(item, (discord.ui.Button, discord.ui.Select)):
+                item.disabled = True
+
+    # --- callbacks ---
+    async def _accept(self, interaction: discord.Interaction):
+        uid = interaction.user.id
+        # Only invited players can click (caller is already confirmed)
+        if uid not in {p.id for p in self.invited}:
+            await interaction.response.send_message("You're not part of this match!", ephemeral=True)
+            return
+        if uid in self.confirmed:
+            await interaction.response.send_message("You've already accepted!", ephemeral=True)
+            return
+
+        self.confirmed.add(uid)
+
+        # Check if everyone confirmed
+        all_ids = {self.caller.id} | {p.id for p in self.invited}
+        if self.confirmed >= all_ids:
+            self.all_confirmed = True
+            self._disable_all()
+            embed = self._build_embed(footer_override="All players confirmed — let's go!")
+            await interaction.response.edit_message(embed=embed, view=self)
+            self.stop()
+        else:
+            embed = self._build_embed()
+            await interaction.response.edit_message(embed=embed, view=self)
+
+    async def _decline(self, interaction: discord.Interaction):
+        uid = interaction.user.id
+        all_ids = {self.caller.id} | {p.id for p in self.invited}
+        if uid not in all_ids:
+            await interaction.response.send_message("You're not part of this match!", ephemeral=True)
+            return
+
+        self.declined_by = interaction.user
+        self._disable_all()
+        embed = self._build_embed(footer_override=f"{interaction.user.display_name} declined — match canceled")
+        embed.color = discord.Color.dark_gray()
+        await interaction.response.edit_message(embed=embed, view=self)
+        self.stop()
+
+    async def on_timeout(self):
+        if self.message:
+            try:
+                self._disable_all()
+                embed = self._build_embed(footer_override="Confirmation timed out — match canceled")
+                embed.color = discord.Color.dark_gray()
+                await self.message.edit(embed=embed, view=self)
+            except discord.NotFound:
+                pass
+
+
 class CardSelectView(View):
     """A view for selecting a card for battle."""
     def __init__(self, cards: List[dict], user_id: str):

@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 from .gameplay_utils import (
     ConfirmBattleView, CardSelectView, OpenChallengeView, STYLE_EMOJIS, Fighter,
-    WIN_REWARD, LOSS_REWARD
+    WIN_REWARD, LOSS_REWARD, TeamConfirmView
 )
 from .gameplay_1v1 import BattleRoundHandler
 from .gameplay_royal import BattleRoyalHandler
@@ -695,6 +695,19 @@ class GamePlay(commands.Cog):
                     return
                 
                 player_data_dict[player] = player_data
+
+            # --- Confirmation step: ask invited players to accept ---
+            invited_players = [p for p in all_players if p.id != interaction.user.id]
+            confirm_view = TeamConfirmView(interaction.user, invited_players, match_type)
+            confirm_embed = confirm_view._build_embed()
+            mentions = " ".join(p.mention for p in invited_players)
+            msg = await interaction.followup.send(content=mentions, embed=confirm_embed, view=confirm_view)
+            confirm_view.message = msg
+            await confirm_view.wait()
+
+            if not confirm_view.all_confirmed:
+                # Either someone declined or it timed out (embed already updated by the view)
+                return
 
             # Let each player select their wrestler
             selected_cards = {}
