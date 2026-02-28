@@ -55,6 +55,61 @@ class Ring(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    async def _schedule_cooldown_dm(self, user_id: str, discord_user_id: int, cooldown_seconds: int, cooldown_end_time: datetime):
+        try:
+            await asyncio.sleep(cooldown_seconds)
+
+            user_data = await db.users.find_one({"user_id": user_id})
+            if not user_data or not isinstance(user_data, dict):
+                return
+            current_next_ring = user_data.get("next_ring_time")
+            if isinstance(current_next_ring, datetime):
+                if current_next_ring.tzinfo is None:
+                    current_next_ring = current_next_ring.replace(tzinfo=timezone.utc)
+                if current_next_ring > cooldown_end_time:
+                    return  
+
+            today = datetime.now(timezone.utc).date()
+            last_match_date_str = user_data.get("last_ring_match_date")
+            matches_today = 0
+            if last_match_date_str:
+                try:
+                    last_match_date = datetime.fromisoformat(last_match_date_str).date()
+                    if last_match_date == today:
+                        matches_today = user_data.get("ring_matches_today", 0)
+                except (ValueError, TypeError):
+                    pass
+
+            daily_limit = 6
+            if matches_today >= daily_limit:
+                return  # Daily limit reached — no DM
+
+            remaining = daily_limit - matches_today
+
+            # Send the DM
+            user = self.bot.get_user(discord_user_id) or await self.bot.fetch_user(discord_user_id)
+            embed = discord.Embed(
+                title="`🥊 Ring Cooldown Over!`",
+                description=(
+                    f"Your ring cooldown has ended! You have **{remaining}** ring match(es) remaining today.\n\n"
+                    f"Use `/ring` to jump back into the action!"
+                ),
+                color=discord.Color.green()
+            )
+            embed.set_footer(text="Slam Guru • Ring Match")
+            await user.send(embed=embed)
+            logger.info(f"Sent ring cooldown DM to user {user_id} ({remaining} matches remaining)")
+
+        except discord.Forbidden:
+            logger.debug(f"Cannot DM user {user_id} — DMs are disabled or bot is blocked")
+        except discord.NotFound:
+            logger.debug(f"Cannot DM user {user_id} — user not found")
+        except asyncio.CancelledError:
+            pass  # Task canceled (e.g. bot shutdown) — expected
+        except Exception as e:
+            logger.error(f"Error in cooldown DM for user {user_id}: {e}", exc_info=True)
+
+
     def get_highest_ovr_card(self, cards):
         if not cards:
             return None
@@ -322,6 +377,7 @@ class Ring(commands.Cog):
                         {"$set": {"next_ring_time": next_ring_cooldown_time}},
                         upsert=True
                     )
+                    asyncio.create_task(self._schedule_cooldown_dm(user_id, interaction.user.id, 1800, next_ring_cooldown_time))
                 except Exception as e:
                     logger.error(f"Failed to set next_ring_time for user {user_id} (no card selected): {e}", exc_info=True)
                 return
@@ -346,6 +402,7 @@ class Ring(commands.Cog):
                             {"$set": {"next_ring_time": next_ring_cooldown_time}},
                             upsert=True
                         )
+                        asyncio.create_task(self._schedule_cooldown_dm(user_id, interaction.user.id, 1800, next_ring_cooldown_time))
                     except Exception as e:
                         logger.error(f"Failed to set next_ring_time for user {user_id}: {e}", exc_info=True)
             except (discord.HTTPException, discord.NotFound) as e:
@@ -443,6 +500,11 @@ class Ring(commands.Cog):
                         auto_win_embed.set_footer(text=f"Congratulations on your promotion to {new_league_info['name']}! 🎉")
                 
                 await interaction.followup.send(embed=auto_win_embed)
+
+                # Promote support server if outside home guild
+                if interaction.guild_id != HOME_GUILD_ID:
+                    await interaction.followup.send(f"🎮 For help & support, join our server: {SUPPORT_SERVER_LINK}")
+
                 return
 
             pre_match_embed = discord.Embed(
@@ -532,6 +594,7 @@ class Ring(commands.Cog):
 
             next_ring_cooldown_time = datetime.now(timezone.utc) + timedelta(seconds=1800)
             update_payload.setdefault("$set", {})["next_ring_time"] = next_ring_cooldown_time
+            asyncio.create_task(self._schedule_cooldown_dm(user_id, interaction.user.id, 1800, next_ring_cooldown_time))
 
             await db.users.update_one(
                 {"user_id": user_id},
