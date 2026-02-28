@@ -9,7 +9,7 @@ from motor.motor_asyncio import AsyncIOMotorLatentCommandCursor
 from datetime import datetime, timezone, timedelta
 
 from db import db
-from config import check_rate_limit
+from config import check_rate_limit, HOME_GUILD_ID, SUPPORT_SERVER_LINK
 from utilss.checks import check_maintenance
 from utilss.ring_config_manager import ring_config
 from .gameplay_pve import RingBattleHandler
@@ -427,8 +427,8 @@ class Ring(commands.Cog):
                     color=discord.Color.brand_green()
                 )
                 
-                trophy_change_display = f"+{reward}"
-                current_status = f"`🏆 Trophies: {current_trophies} {trophy_change_display} -> {new_trophies} | League: {old_league_info['name']} -> {new_league_info['name']}`"
+                trophy_change_display = f"+ {reward}"
+                current_status = f"`🏆 Trophies: {current_trophies} {trophy_change_display} ➜ {new_trophies} | League: {old_league_info['name']} ➜ {new_league_info['name']}`"
                 auto_win_embed.add_field(name="", value=current_status, inline=False)
                 auto_win_embed.set_thumbnail(url=new_league_info['icon_url'])
                 
@@ -547,8 +547,8 @@ class Ring(commands.Cog):
             footer_text = f"{interaction.user.display_name}"
             result_embed.set_footer(text=footer_text, icon_url=interaction.user.display_avatar.url)
             
-            trophy_change_display = f"+{abs(trophy_change)}" if is_win else f"-{abs(trophy_change)}"
-            current_status = f"`🏆 Trophies: {current_trophies} {trophy_change_display} -> {new_trophies} | League: {old_league_info['name']} -> {new_league_info['name']}`"
+            trophy_change_display = f"+ {abs(trophy_change)}" if is_win else f"- {abs(trophy_change)}"
+            current_status = f"`🏆 Trophies: {current_trophies} {trophy_change_display} ➜ {new_trophies} | League: {old_league_info['name']} ➜ {new_league_info['name']}`"
             
             result_embed.add_field(name="", value=current_status, inline=False)
             result_embed.set_thumbnail(url=new_league_info['icon_url'])
@@ -563,6 +563,10 @@ class Ring(commands.Cog):
                     result_embed.set_footer(text=f"You've been demoted to {new_league_info['name']}.")
 
             await interaction.followup.send(embed=result_embed)
+
+            # Promote support server if outside home guild
+            if interaction.guild_id != HOME_GUILD_ID:
+                await interaction.followup.send(f"🎮 For help & support, join our server: {SUPPORT_SERVER_LINK}")
 
         except Exception as e:
             logger.error(f"Error in /ring command for user {user_id}: {e}", exc_info=True)

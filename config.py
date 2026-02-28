@@ -17,6 +17,11 @@ DAILY_REWARD_XP = 10
 STREAK_BREAK_HOURS = DAILY_COOLDOWN_HOURS * 2
 STREAK_BONUS_MIN_OVR = 82
 STREAK_BONUS_MAX_OVR = 84
+
+# Support server promotion
+HOME_GUILD_ID = int(os.getenv('HOME_GUILD_ID', '0'))
+SUPPORT_SERVER_LINK = os.getenv('SUPPORT_SERVER_LINK', 'https://discord.gg/xyz')
+
 rate_limits = defaultdict(lambda: defaultdict(list))
 
 async def check_rate_limit(user_id: str, command: str, limit: int, window: int) -> bool:

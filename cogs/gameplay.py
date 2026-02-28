@@ -2,6 +2,7 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 from db import db
+from config import HOME_GUILD_ID, SUPPORT_SERVER_LINK
 from functools import wraps
 import logging
 import traceback
@@ -511,6 +512,10 @@ class GamePlay(commands.Cog):
                 
                 await interaction.followup.send(f"> {random.choice(celebration_messages)}")
 
+                # Promote support server if outside home guild
+                if interaction.guild_id != HOME_GUILD_ID:
+                    await interaction.followup.send(f"🎮 For help & support, join our server: {SUPPORT_SERVER_LINK}")
+
                 logger.info(f"Battle finished. Winner: {winner.id}, Loser: {loser.id}, Reason: {win_reason}, Rounds: {rounds_fought}")
 
             except Exception as e:
@@ -840,6 +845,10 @@ class GamePlay(commands.Cog):
             ])
             await channel.send(f"> {celebration}")
 
+            # Promote support server if outside home guild
+            if interaction.guild_id != HOME_GUILD_ID:
+                await channel.send(f"🎮 For help & support, join our server: {SUPPORT_SERVER_LINK}")
+
         except Exception as e:
             logger.error(f"Error handling team battle results: {e}")
             logger.error(traceback.format_exc())
@@ -910,6 +919,10 @@ class GamePlay(commands.Cog):
                 "The last one standing takes it all!",
             ])
             await channel.send(f"> {celebration}")
+
+            # Promote support server if outside home guild
+            if interaction.guild_id != HOME_GUILD_ID:
+                await channel.send(f"🎮 For help & support, join our server: {SUPPORT_SERVER_LINK}")
 
         except Exception as e:
             logger.error(f"Error handling royal results: {e}")

@@ -986,6 +986,7 @@ class Fighter:
         self.is_taunting: bool = False
         self.selected_finisher: bool = False
         self.selected_move_index: Union[int, str] = -1
+        self.push_pace: bool = False
     def get_moves_by_category(self, category: str) -> List[dict]:
         """Returns a list of moves belonging to a specific category."""
         categorized_moves = []

@@ -12,7 +12,7 @@ from motor.motor_asyncio import AsyncIOMotorCursor
 from pymongo.results import UpdateResult
 from discord.ui import Button, View, Select
 from db import db
-from config import check_rate_limit, CARD_INVENTORY_LIMIT
+from config import check_rate_limit, CARD_INVENTORY_LIMIT, SUPPORT_SERVER_LINK
 from utils import synchronize_selected_cards
 from utilss.history import log_claim_action
 from utilss.checks import check_maintenance
@@ -30,7 +30,7 @@ WEEKLY_COOLDOWN_DAYS = 7
 MONTHLY_COOLDOWN_DAYS = 30
 WEEKLY_REWARD_OVR = 84
 MONTHLY_REWARD_OVR = 85
-SUPPORT_SERVER_LINK = "https://discord.gg/x7aBB57726"
+
 
 def create_card_dict(base_card, card_id, level):
     """Creates a new card dictionary."""

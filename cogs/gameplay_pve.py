@@ -65,15 +65,21 @@ class RingBattleHandler:
         self.fighter1.is_taunting = (p1_approach == "Taunt")
         self.fighter1.selected_finisher = p1_finisher
         self.fighter1.selected_move_index = p1_move_idx
+        self.fighter1.push_pace = p1_push_pace
 
         self.fighter2.current_approach = p2_approach
         self.fighter2.is_taunting = (p2_approach == "Taunt")
         self.fighter2.selected_finisher = p2_finisher
         self.fighter2.selected_move_index = p2_move_idx
+        self.fighter2.push_pace = p2_push_pace
 
         round_logs.append(f"**Round {round_num}**")
         round_logs.append(f"`{self.fighter1.name}` chooses **{p1_approach}**")
+        if p1_push_pace:
+            round_logs.append(f"`{self.fighter1.name}` is pushing the pace! 🔥")
         round_logs.append(f"`{self.fighter2.name}` chooses **{p2_approach}**")
+        if p2_push_pace:
+            round_logs.append(f"`{self.fighter2.name}` is pushing the pace! 🔥")
 
         lockup_result = self._resolve_lockup()
         if lockup_result:
@@ -126,6 +132,8 @@ class RingBattleHandler:
             
             approach = getattr(attacker, "current_approach", None) or "Strike"
             base_cost = {"Strike": 10, "Grapple": 14, "Rest/Counter": 4}.get(approach, 10)
+            if getattr(attacker, "push_pace", False):
+                base_cost = int(base_cost * 1.5)
             
             exhausted = attacker.stamina < 15
             
@@ -143,6 +151,8 @@ class RingBattleHandler:
             ovr_modifier = max(min(ovr_diff * 0.0075, 0.20), -0.20)            
             momentum_mod = 1.0 + (attacker.momentum * 0.05)
             damage = int(base_damage * stamina_mod * momentum_mod * (1 + ovr_modifier))
+            if getattr(attacker, "push_pace", False):
+                damage = int(damage * 1.2)
             
             defender.health -= damage
             attacker.adjust_momentum(damage // 25)
