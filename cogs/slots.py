@@ -16,19 +16,19 @@ logger = logging.getLogger(__name__)
 
 # Constants
 SLOTS_COOLDOWN_MINUTES = 30
-COMMAND_THROTTLE = 5  # seconds between slots command attempts
+COMMAND_THROTTLE = 5
 MIN_BET = 1
 MAX_BET = 3000
 
 # Define emojis and their weights (higher weight = more common)
 SLOT_ITEMS = [
-    ("🍎", 30, 1.2),  # (emoji, weight, multiplier)
+    ("🍎", 30, 1.2),
     ("🍊", 25, 1.3),
     ("🍇", 20, 1.5),
     ("🍒", 15, 2.0),
     ("💎", 7, 2.5),
     ("7️⃣", 2, 3.0),
-    ("🎰", 1, 5.0)  # Jackpot, very rare
+    ("🎰", 1, 5.0)
 ]
 
 # Create weighted list for random.choices

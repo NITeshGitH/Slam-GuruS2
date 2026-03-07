@@ -94,7 +94,7 @@ class Ring(commands.Cog):
                     f"Your ring cooldown has ended! You have **{remaining}** ring match(es) remaining today.\n\n"
                     f"Use `/ring` to jump back into the action!"
                 ),
-                color=discord.Color.green()
+                color=discord.Color.from_rgb(46, 204, 113)
             )
             embed.set_footer(text="Slam Guru • Ring Match")
             await user.send(embed=embed)
@@ -108,6 +108,52 @@ class Ring(commands.Cog):
             pass  # Task canceled (e.g. bot shutdown) — expected
         except Exception as e:
             logger.error(f"Error in cooldown DM for user {user_id}: {e}", exc_info=True)
+
+    async def _schedule_daily_reset_dm(self, user_id: str, discord_user_id: int):
+        """Schedule a DM to be sent at next UTC midnight when daily ring matches reset."""
+        try:
+            now = datetime.now(timezone.utc)
+            next_midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            seconds_until_reset = (next_midnight - now).total_seconds()
+
+            await asyncio.sleep(seconds_until_reset)
+
+            # Re-fetch user data to get current state at reset time
+            user_data = await db.users.find_one({"user_id": user_id})
+            if not user_data or not isinstance(user_data, dict):
+                return
+
+            daily_limit = 6
+            trophies = user_data.get("trophies", 0)
+            league_info = get_league_info(trophies)
+
+            user = self.bot.get_user(discord_user_id) or await self.bot.fetch_user(discord_user_id)
+
+            embed = discord.Embed(
+                title="`🌅 Daily Ring Reset!`",
+                description=(
+                    f"A new day has dawned in the arena! Your daily ring matches have been **refreshed**.\n\n"
+                    f"🥊 **{daily_limit}** fresh matches are waiting for you!\n"
+                    f"🏆 Current Trophies: **{trophies}**\n"
+                    f"🎖️ League: **{league_info['name']}**\n\n"
+                    f"Step into the ring and climb the ranks — use `/ring` to start battling!"
+                ),
+                color=discord.Color.from_rgb(245, 166, 35)
+            )
+            embed.set_thumbnail(url=league_info['icon_url'])
+            embed.set_footer(text="Slam Guru • Daily Reset • New day, new battles!")
+
+            await user.send(embed=embed)
+            logger.info(f"Sent daily reset DM to user {user_id}")
+
+        except discord.Forbidden:
+            logger.debug(f"Cannot DM user {user_id} — DMs are disabled or bot is blocked")
+        except discord.NotFound:
+            logger.debug(f"Cannot DM user {user_id} — user not found")
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            logger.error(f"Error in daily reset DM for user {user_id}: {e}", exc_info=True)
 
 
     def get_highest_ovr_card(self, cards):
@@ -595,6 +641,9 @@ class Ring(commands.Cog):
             next_ring_cooldown_time = datetime.now(timezone.utc) + timedelta(seconds=1800)
             update_payload.setdefault("$set", {})["next_ring_time"] = next_ring_cooldown_time
             asyncio.create_task(self._schedule_cooldown_dm(user_id, interaction.user.id, 1800, next_ring_cooldown_time))
+
+            # Schedule daily reset DM for midnight UTC
+            asyncio.create_task(self._schedule_daily_reset_dm(user_id, interaction.user.id))
 
             await db.users.update_one(
                 {"user_id": user_id},
