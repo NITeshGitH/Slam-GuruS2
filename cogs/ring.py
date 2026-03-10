@@ -109,12 +109,17 @@ class Ring(commands.Cog):
         except Exception as e:
             logger.error(f"Error in cooldown DM for user {user_id}: {e}", exc_info=True)
 
-    async def _schedule_daily_reset_dm(self, user_id: str, discord_user_id: int):
-        """Schedule a DM to be sent at next UTC midnight when daily ring matches reset."""
+    async def _schedule_daily_reset_dm(self, user_id: str, discord_user_id: int, reset_time: datetime):
+        """Schedule a DM to be sent when this user's daily ring matches reset (per-user, once per reset)."""
         try:
+            # Ensure the scheduled reset time is timezone-aware UTC
+            if reset_time.tzinfo is None:
+                reset_time = reset_time.replace(tzinfo=timezone.utc)
+
             now = datetime.now(timezone.utc)
-            next_midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-            seconds_until_reset = (next_midnight - now).total_seconds()
+            seconds_until_reset = (reset_time - now).total_seconds()
+            if seconds_until_reset <= 0:
+                return
 
             await asyncio.sleep(seconds_until_reset)
 
@@ -122,6 +127,14 @@ class Ring(commands.Cog):
             user_data = await db.users.find_one({"user_id": user_id})
             if not user_data or not isinstance(user_data, dict):
                 return
+
+            # If a newer daily reset has been scheduled, skip this stale task
+            current_reset = user_data.get("next_daily_reset_time")
+            if isinstance(current_reset, datetime):
+                if current_reset.tzinfo is None:
+                    current_reset = current_reset.replace(tzinfo=timezone.utc)
+                if current_reset > reset_time:
+                    return
 
             daily_limit = 6
             trophies = user_data.get("trophies", 0)
@@ -418,11 +431,22 @@ class Ring(commands.Cog):
                 
                 try:
                     next_ring_cooldown_time = datetime.now(timezone.utc) + timedelta(seconds=1800)
-                    await db.users.update_one(
-                        {"user_id": user_id},
-                        {"$set": {"next_ring_time": next_ring_cooldown_time}},
-                        upsert=True
-                    )
+                    update_payload.setdefault("$set", {})["next_ring_time"] = next_ring_cooldown_time
+
+                    # Schedule daily reset DM
+                    now_cancel = datetime.now(timezone.utc)
+                    next_midnight_cancel = (now_cancel + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+                    current_reset_cancel = user_data.get("next_daily_reset_time") if isinstance(user_data, dict) else None
+                    already_scheduled_cancel = False
+                    if isinstance(current_reset_cancel, datetime):
+                        if current_reset_cancel.tzinfo is None:
+                            current_reset_cancel = current_reset_cancel.replace(tzinfo=timezone.utc)
+                        already_scheduled_cancel = current_reset_cancel >= next_midnight_cancel
+                    if not already_scheduled_cancel:
+                        update_payload.setdefault("$set", {})["next_daily_reset_time"] = next_midnight_cancel
+                        asyncio.create_task(self._schedule_daily_reset_dm(user_id, interaction.user.id, next_midnight_cancel))
+
+                    await db.users.update_one({"user_id": user_id}, update_payload, upsert=True)
                     asyncio.create_task(self._schedule_cooldown_dm(user_id, interaction.user.id, 1800, next_ring_cooldown_time))
                 except Exception as e:
                     logger.error(f"Failed to set next_ring_time for user {user_id} (no card selected): {e}", exc_info=True)
@@ -443,11 +467,7 @@ class Ring(commands.Cog):
                     
                     try:
                         next_ring_cooldown_time = datetime.now(timezone.utc) + timedelta(seconds=1800)
-                        await db.users.update_one(
-                            {"user_id": user_id},
-                            {"$set": {"next_ring_time": next_ring_cooldown_time}},
-                            upsert=True
-                        )
+                        update_payload.setdefault("$set", {})["next_ring_time"] = next_ring_cooldown_time
                         asyncio.create_task(self._schedule_cooldown_dm(user_id, interaction.user.id, 1800, next_ring_cooldown_time))
                     except Exception as e:
                         logger.error(f"Failed to set next_ring_time for user {user_id}: {e}", exc_info=True)
@@ -467,6 +487,20 @@ class Ring(commands.Cog):
                 new_trophies = max(0, current_trophies - penalty)
                 
                 update_payload.setdefault("$set", {})["trophies"] = new_trophies # type: ignore
+
+                # Schedule daily reset DM
+                now_penalty = datetime.now(timezone.utc)
+                next_midnight_penalty = (now_penalty + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+                current_reset_penalty = user_data.get("next_daily_reset_time") if isinstance(user_data, dict) else None
+                already_scheduled_penalty = False
+                if isinstance(current_reset_penalty, datetime):
+                    if current_reset_penalty.tzinfo is None:
+                        current_reset_penalty = current_reset_penalty.replace(tzinfo=timezone.utc)
+                    already_scheduled_penalty = current_reset_penalty >= next_midnight_penalty
+                if not already_scheduled_penalty:
+                    update_payload.setdefault("$set", {})["next_daily_reset_time"] = next_midnight_penalty
+                    asyncio.create_task(self._schedule_daily_reset_dm(user_id, interaction.user.id, next_midnight_penalty))
+
                 await db.users.update_one({"user_id": user_id}, update_payload)
 
                 penalty_embed = discord.Embed(
@@ -521,7 +555,20 @@ class Ring(commands.Cog):
                 if milestone_reward > 0:
                     update_payload.setdefault("$inc", {})["balance"] = milestone_reward
                     update_payload["$addToSet"] = {"leagues_unlocked": new_league_info['name']}
-                
+
+                # Schedule daily reset DM for auto-win path
+                now_aw = datetime.now(timezone.utc)
+                next_midnight_aw = (now_aw + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+                current_reset_aw = user_data.get("next_daily_reset_time") if isinstance(user_data, dict) else None
+                already_scheduled_aw = False
+                if isinstance(current_reset_aw, datetime):
+                    if current_reset_aw.tzinfo is None:
+                        current_reset_aw = current_reset_aw.replace(tzinfo=timezone.utc)
+                    already_scheduled_aw = current_reset_aw >= next_midnight_aw
+                if not already_scheduled_aw:
+                    update_payload.setdefault("$set", {})["next_daily_reset_time"] = next_midnight_aw
+                    asyncio.create_task(self._schedule_daily_reset_dm(user_id, interaction.user.id, next_midnight_aw))
+
                 await db.users.update_one({"user_id": user_id}, update_payload)
 
                 auto_win_embed = discord.Embed(
@@ -642,8 +689,24 @@ class Ring(commands.Cog):
             update_payload.setdefault("$set", {})["next_ring_time"] = next_ring_cooldown_time
             asyncio.create_task(self._schedule_cooldown_dm(user_id, interaction.user.id, 1800, next_ring_cooldown_time))
 
-            # Schedule daily reset DM for midnight UTC
-            asyncio.create_task(self._schedule_daily_reset_dm(user_id, interaction.user.id))
+            # Schedule daily reset DM for this user (once per upcoming reset), regardless of how many matches were used today
+            now = datetime.now(timezone.utc)
+            next_midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+            current_reset = None
+            if isinstance(user_data, dict):
+                current_reset = user_data.get("next_daily_reset_time")
+
+            if isinstance(current_reset, datetime):
+                if current_reset.tzinfo is None:
+                    current_reset = current_reset.replace(tzinfo=timezone.utc)
+                already_scheduled = current_reset >= next_midnight
+            else:
+                already_scheduled = False
+
+            if not already_scheduled:
+                update_payload.setdefault("$set", {})["next_daily_reset_time"] = next_midnight
+                asyncio.create_task(self._schedule_daily_reset_dm(user_id, interaction.user.id, next_midnight))
 
             await db.users.update_one(
                 {"user_id": user_id},
