@@ -6,9 +6,10 @@ import logging
 from db import db
 from config import banned_users
 import traceback
+import io
 import asyncio
 from functools import wraps
-from typing import TYPE_CHECKING, cast, Optional, Any
+from typing import TYPE_CHECKING, cast, Optional
 from motor.motor_asyncio import AsyncIOMotorCursor
 from datetime import datetime, timedelta, timezone
 from pymongo.results import UpdateResult
@@ -16,8 +17,6 @@ if TYPE_CHECKING:
     from main import WweBot
     from cogs.atlas import Atlas
     from cogs.gameplay import GamePlay
-
-from utilss.checks import get_active_session_users
 
 logger = logging.getLogger(__name__)
 
@@ -477,6 +476,47 @@ class Admin(Cog):
         embed.set_author(name="⚠️ PREVIEW — This has NOT been sent yet")
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
+    async def _try_channel_fallback(
+        self,
+        user_id: int,
+        embed: discord.Embed,
+    ) -> bool:
+        for guild in self.bot.guilds:
+            member = guild.get_member(user_id)
+            if not member:
+                continue
+
+            # Categorise channels: public text → private text → voice text
+            public_text = []
+            private_text = []
+            voice_text = []
+
+            for ch in guild.channels:
+                bot_perms = ch.permissions_for(guild.me)
+                if not bot_perms.send_messages:
+                    continue
+
+                if isinstance(ch, discord.TextChannel):
+                    if ch.overwrites_for(guild.default_role).read_messages is False:
+                        private_text.append(ch)
+                    else:
+                        public_text.append(ch)
+                elif isinstance(ch, discord.VoiceChannel) and hasattr(ch, 'send'):
+                    voice_text.append(ch)
+
+            # Try in priority order
+            for channel in public_text + private_text + voice_text:
+                try:
+                    await channel.send(
+                        content=f"📢 **Announcement for** <@{user_id}>",
+                        embed=embed,
+                    )
+                    return True
+                except Exception:
+                    continue
+
+        return False
+
     @announce_group.command(name="send", description="Broadcast a DM announcement to ALL registered users.")
     @app_commands.describe(
         title="Announcement title",
@@ -511,13 +551,19 @@ class Admin(Cog):
             await interaction.followup.send("⚠️ No registered users found.", ephemeral=True)
             return
 
-        sent_count = 0
+        dm_sent = 0
+        channel_sent = 0
         failed_count = 0
+        CHUNK_SIZE = 25  # Send a new progress message every N users
 
-        # Send a starting progress message
-        progress_msg = await interaction.followup.send(
-            f"📡 **Broadcasting announcement to {total} users…**\n"
-            f"Sent: `0` | Failed: `0` | Remaining: `{total}`",
+        # Per-user report lines for the TXT file
+        report_lines: list[str] = []
+        report_lines.append(f"{'Username':<32} {'User ID':<22} {'Status'}")
+        report_lines.append("-" * 76)
+
+        # Initial progress message
+        await interaction.followup.send(
+            f"📡 **Starting broadcast to {total} registered users…**",
             ephemeral=False,
         )
 
@@ -525,46 +571,65 @@ class Admin(Cog):
             user_id = user_doc.get("user_id")
             if not user_id:
                 failed_count += 1
+                report_lines.append(f"{'Unknown':<32} {'N/A':<22} ❌ No user_id in DB")
                 continue
+
+            username = "Unknown"
+            status = ""
 
             try:
                 user = await self.bot.fetch_user(int(user_id))
-                await user.send(embed=embed)
-                sent_count += 1
-            except discord.Forbidden:
-                failed_count += 1
-                logger.debug(f"Announcement DM blocked by user {user_id}")
+                username = str(user)
+
+                # Attempt 1: DM
+                try:
+                    await user.send(embed=embed)
+                    dm_sent += 1
+                    status = "✅ DM sent"
+                except (discord.Forbidden, discord.HTTPException):
+                    # Attempt 2: Channel fallback
+                    fallback_ok = await self._try_channel_fallback(int(user_id), embed)
+                    if fallback_ok:
+                        channel_sent += 1
+                        status = "📨 Sent via server channel"
+                    else:
+                        failed_count += 1
+                        status = "❌ DM blocked & no mutual channel found"
+
             except discord.NotFound:
                 failed_count += 1
-                logger.debug(f"User {user_id} not found on Discord")
+                status = "❌ User not found on Discord"
             except Exception as e:
                 failed_count += 1
-                logger.warning(f"Failed to DM announcement to {user_id}: {e}")
+                status = f"❌ Error: {e}"
+                logger.warning(f"Failed to announce to {user_id}: {e}")
 
-            # Rate-limit: 0.5s between DMs to avoid Discord throttling
+            report_lines.append(f"{username:<32} {str(user_id):<22} {status}")
+
+            # Rate-limit: 0.5s between sends to avoid Discord throttling
             await asyncio.sleep(0.5)
 
-            # Update progress every 10 users
-            if (i + 1) % 10 == 0 or (i + 1) == total:
-                try:
-                    remaining = total - (i + 1)
-                    await progress_msg.edit(
-                        content=(
-                            f"📡 **Broadcasting announcement to {total} users…**\n"
-                            f"Sent: `{sent_count}` | Failed: `{failed_count}` | Remaining: `{remaining}`"
-                        )
-                    )
-                except Exception:
-                    pass  # Non-critical if progress edit fails
+            # Chunk progress: send a NEW message every CHUNK_SIZE users
+            if (i + 1) % CHUNK_SIZE == 0 and (i + 1) < total:
+                remaining = total - (i + 1)
+                total_sent = dm_sent + channel_sent
+                await interaction.followup.send(
+                    f"📡 **Progress: {i + 1}/{total}**\n"
+                    f"✅ DM: `{dm_sent}` | 📨 Channel: `{channel_sent}` | "
+                    f"❌ Failed: `{failed_count}` | ⏳ Remaining: `{remaining}`",
+                    ephemeral=False,
+                )
 
-        # Final summary
+        # ── Final summary ──
+        total_sent = dm_sent + channel_sent
         cfg = self.ANNOUNCE_TYPES.get(announce_type.value, self.ANNOUNCE_TYPES["update"])
         summary_embed = discord.Embed(
             title="`📢 Announcement Delivered`",
             description=(
                 f"**Title:** {title}\n"
                 f"**Type:** {cfg['emoji']} {cfg['label']}\n\n"
-                f"✅ **Sent:** `{sent_count}`\n"
+                f"✅ **DM Sent:** `{dm_sent}`\n"
+                f"📨 **Channel Fallback:** `{channel_sent}`\n"
                 f"❌ **Failed:** `{failed_count}`\n"
                 f"📊 **Total Users:** `{total}`"
             ),
@@ -572,12 +637,16 @@ class Admin(Cog):
         )
         summary_embed.set_footer(text=f"Broadcast by {interaction.user.display_name}")
 
-        try:
-            await progress_msg.edit(content=None, embed=summary_embed)
-        except Exception:
-            await interaction.followup.send(embed=summary_embed, ephemeral=False)
+        # ── Generate TXT report ──
+        report_content = "\n".join(report_lines)
+        txt_file = discord.File(
+            fp=io.BytesIO(report_content.encode("utf-8")),
+            filename=f"announcement_report_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.txt",
+        )
 
-        # Log to database
+        await interaction.followup.send(embed=summary_embed, file=txt_file, ephemeral=False)
+
+        # ── Log to database ──
         try:
             await db.announcements.insert_one({
                 "title": title,
@@ -586,7 +655,8 @@ class Admin(Cog):
                 "sent_by": str(interaction.user.id),
                 "sent_at": datetime.now(timezone.utc),
                 "total_users": total,
-                "sent_count": sent_count,
+                "dm_sent": dm_sent,
+                "channel_sent": channel_sent,
                 "failed_count": failed_count,
             })
         except Exception as e:
@@ -594,7 +664,7 @@ class Admin(Cog):
 
         logger.info(
             f"Announcement '{title}' by {interaction.user.name}: "
-            f"sent={sent_count}, failed={failed_count}, total={total}"
+            f"dm={dm_sent}, channel={channel_sent}, failed={failed_count}, total={total}"
         )
 
     @announce_group.command(name="history", description="View past announcements with delivery stats.")
@@ -627,7 +697,8 @@ class Admin(Cog):
                 value=(
                     f"**Type:** {cfg['label']}\n"
                     f"**When:** {timestamp_str}\n"
-                    f"✅ `{rec.get('sent_count', 0)}` sent · "
+                    f"✅ `{rec.get('dm_sent', rec.get('sent_count', 0))}` DM · "
+                    f"📨 `{rec.get('channel_sent', 0)}` channel · "
                     f"❌ `{rec.get('failed_count', 0)}` failed · "
                     f"📊 `{rec.get('total_users', 0)}` total"
                 ),
