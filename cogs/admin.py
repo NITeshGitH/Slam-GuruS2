@@ -420,6 +420,222 @@ class Admin(Cog):
         embed.description = "\n".join(description_lines)
         await interaction.followup.send(embed=embed, ephemeral=True)
 
+    # ── Announcement System ──────────────────────────────────────────
+    announce_group = app_commands.Group(
+        name="announce",
+        description="Broadcast announcements to all registered users.",
+        default_permissions=discord.Permissions(administrator=True)
+    )
+
+    # Announcement type config
+    ANNOUNCE_TYPES = {
+        "update":      {"color": discord.Color.blurple(), "emoji": "📢", "label": "Update"},
+        "event":       {"color": discord.Color.gold(),    "emoji": "🎉", "label": "Event"},
+        "maintenance": {"color": discord.Color.red(),     "emoji": "🔧", "label": "Maintenance"},
+        "giveaway":    {"color": discord.Color.green(),   "emoji": "🎁", "label": "Giveaway"},
+    }
+
+    def _build_announcement_embed(
+        self,
+        title: str,
+        message: str,
+        announce_type: str,
+    ) -> discord.Embed:
+        """Build a themed announcement embed."""
+        cfg = self.ANNOUNCE_TYPES.get(announce_type, self.ANNOUNCE_TYPES["update"])
+        embed = discord.Embed(
+            title=f"`{cfg['emoji']} {cfg['label']}: {title}`",
+            description=message,
+            color=cfg["color"],
+            timestamp=datetime.now(timezone.utc),
+        )
+        embed.set_footer(text="Slam Guru • Official Announcement")
+        return embed
+
+    @announce_group.command(name="preview", description="Preview an announcement before sending.")
+    @app_commands.describe(
+        title="Announcement title",
+        message="Announcement message body",
+        announce_type="Category of the announcement"
+    )
+    @app_commands.choices(announce_type=[
+        app_commands.Choice(name="📢 Update",      value="update"),
+        app_commands.Choice(name="🎉 Event",       value="event"),
+        app_commands.Choice(name="🔧 Maintenance", value="maintenance"),
+        app_commands.Choice(name="🎁 Giveaway",    value="giveaway"),
+    ])
+    @admin_only()
+    async def announce_preview(
+        self,
+        interaction: discord.Interaction,
+        title: str,
+        message: str,
+        announce_type: app_commands.Choice[str],
+    ):
+        logger.info(f"Admin {interaction.user.name} previewing announcement: {title}")
+        embed = self._build_announcement_embed(title, message, announce_type.value)
+        embed.set_author(name="⚠️ PREVIEW — This has NOT been sent yet")
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @announce_group.command(name="send", description="Broadcast a DM announcement to ALL registered users.")
+    @app_commands.describe(
+        title="Announcement title",
+        message="Announcement message body",
+        announce_type="Category of the announcement"
+    )
+    @app_commands.choices(announce_type=[
+        app_commands.Choice(name="📢 Update",      value="update"),
+        app_commands.Choice(name="🎉 Event",       value="event"),
+        app_commands.Choice(name="🔧 Maintenance", value="maintenance"),
+        app_commands.Choice(name="🎁 Giveaway",    value="giveaway"),
+    ])
+    @admin_only()
+    async def announce_send(
+        self,
+        interaction: discord.Interaction,
+        title: str,
+        message: str,
+        announce_type: app_commands.Choice[str],
+    ):
+        logger.info(f"Admin {interaction.user.name} sending announcement: {title}")
+        await interaction.response.defer(thinking=True, ephemeral=False)
+
+        embed = self._build_announcement_embed(title, message, announce_type.value)
+
+        # Fetch all registered user IDs
+        cursor = cast(AsyncIOMotorCursor, await db.users.find({}, {"user_id": 1}))
+        all_users = await cursor.to_list(length=None)
+        total = len(all_users)
+
+        if total == 0:
+            await interaction.followup.send("⚠️ No registered users found.", ephemeral=True)
+            return
+
+        sent_count = 0
+        failed_count = 0
+
+        # Send a starting progress message
+        progress_msg = await interaction.followup.send(
+            f"📡 **Broadcasting announcement to {total} users…**\n"
+            f"Sent: `0` | Failed: `0` | Remaining: `{total}`",
+            ephemeral=False,
+        )
+
+        for i, user_doc in enumerate(all_users):
+            user_id = user_doc.get("user_id")
+            if not user_id:
+                failed_count += 1
+                continue
+
+            try:
+                user = await self.bot.fetch_user(int(user_id))
+                await user.send(embed=embed)
+                sent_count += 1
+            except discord.Forbidden:
+                failed_count += 1
+                logger.debug(f"Announcement DM blocked by user {user_id}")
+            except discord.NotFound:
+                failed_count += 1
+                logger.debug(f"User {user_id} not found on Discord")
+            except Exception as e:
+                failed_count += 1
+                logger.warning(f"Failed to DM announcement to {user_id}: {e}")
+
+            # Rate-limit: 0.5s between DMs to avoid Discord throttling
+            await asyncio.sleep(0.5)
+
+            # Update progress every 10 users
+            if (i + 1) % 10 == 0 or (i + 1) == total:
+                try:
+                    remaining = total - (i + 1)
+                    await progress_msg.edit(
+                        content=(
+                            f"📡 **Broadcasting announcement to {total} users…**\n"
+                            f"Sent: `{sent_count}` | Failed: `{failed_count}` | Remaining: `{remaining}`"
+                        )
+                    )
+                except Exception:
+                    pass  # Non-critical if progress edit fails
+
+        # Final summary
+        cfg = self.ANNOUNCE_TYPES.get(announce_type.value, self.ANNOUNCE_TYPES["update"])
+        summary_embed = discord.Embed(
+            title="`📢 Announcement Delivered`",
+            description=(
+                f"**Title:** {title}\n"
+                f"**Type:** {cfg['emoji']} {cfg['label']}\n\n"
+                f"✅ **Sent:** `{sent_count}`\n"
+                f"❌ **Failed:** `{failed_count}`\n"
+                f"📊 **Total Users:** `{total}`"
+            ),
+            color=discord.Color.green() if failed_count == 0 else discord.Color.orange(),
+        )
+        summary_embed.set_footer(text=f"Broadcast by {interaction.user.display_name}")
+
+        try:
+            await progress_msg.edit(content=None, embed=summary_embed)
+        except Exception:
+            await interaction.followup.send(embed=summary_embed, ephemeral=False)
+
+        # Log to database
+        try:
+            await db.announcements.insert_one({
+                "title": title,
+                "message": message,
+                "type": announce_type.value,
+                "sent_by": str(interaction.user.id),
+                "sent_at": datetime.now(timezone.utc),
+                "total_users": total,
+                "sent_count": sent_count,
+                "failed_count": failed_count,
+            })
+        except Exception as e:
+            logger.error(f"Failed to log announcement to DB: {e}")
+
+        logger.info(
+            f"Announcement '{title}' by {interaction.user.name}: "
+            f"sent={sent_count}, failed={failed_count}, total={total}"
+        )
+
+    @announce_group.command(name="history", description="View past announcements with delivery stats.")
+    @admin_only()
+    async def announce_history(self, interaction: discord.Interaction):
+        logger.info(f"Admin {interaction.user.name} viewing announcement history")
+        await interaction.response.defer(thinking=True, ephemeral=True)
+
+        cursor = cast(
+            AsyncIOMotorCursor,
+            await db.announcements.find({}, sort=[("sent_at", -1)], limit=5)
+        )
+        records = await cursor.to_list(length=5)
+
+        if not records:
+            await interaction.followup.send("📭 No announcements have been sent yet.", ephemeral=True)
+            return
+
+        embed = discord.Embed(
+            title="`📋 Announcement History`",
+            color=discord.Color.blurple(),
+        )
+
+        for rec in records:
+            cfg = self.ANNOUNCE_TYPES.get(rec.get("type", "update"), self.ANNOUNCE_TYPES["update"])
+            sent_at = rec.get("sent_at")
+            timestamp_str = f"<t:{int(sent_at.timestamp())}:R>" if sent_at else "Unknown"
+            embed.add_field(
+                name=f"{cfg['emoji']} {rec.get('title', 'Untitled')}",
+                value=(
+                    f"**Type:** {cfg['label']}\n"
+                    f"**When:** {timestamp_str}\n"
+                    f"✅ `{rec.get('sent_count', 0)}` sent · "
+                    f"❌ `{rec.get('failed_count', 0)}` failed · "
+                    f"📊 `{rec.get('total_users', 0)}` total"
+                ),
+                inline=False,
+            )
+
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
 async def setup(bot: "WweBot"):
     await bot.add_cog(Admin(bot))
     logger.info("Admin cog loaded successfully")
