@@ -1,11 +1,11 @@
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 from discord import app_commands
 import logging
 import random
 import asyncio
 from typing import cast, Optional
-from motor.motor_asyncio import AsyncIOMotorLatentCommandCursor
+from motor.motor_asyncio import AsyncIOMotorLatentCommandCursor, AsyncIOMotorCursor
 from datetime import datetime, timezone, timedelta
 
 from db import db
@@ -54,6 +54,56 @@ def get_league_info(trophies):
 class Ring(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+
+    async def cog_load(self):
+        """Start the daily reset reminder loop when the cog is loaded."""
+        self.daily_reset_reminder_loop.start()
+        logger.info("Daily reset reminder loop started")
+
+    async def cog_unload(self):
+        """Stop the daily reset reminder loop when the cog is unloaded."""
+        self.daily_reset_reminder_loop.cancel()
+        logger.info("Daily reset reminder loop stopped")
+
+    async def _try_channel_fallback(
+        self,
+        user_id: int,
+        embed: discord.Embed,
+    ) -> bool:
+        """Try to send an embed to a user via a mutual server channel when DMs fail."""
+        for guild in self.bot.guilds:
+            member = guild.get_member(user_id)
+            if not member:
+                continue
+
+            public_text = []
+            private_text = []
+            voice_text = []
+
+            for ch in guild.channels:
+                bot_perms = ch.permissions_for(guild.me)
+                if not bot_perms.send_messages:
+                    continue
+
+                if isinstance(ch, discord.TextChannel):
+                    if ch.overwrites_for(guild.default_role).read_messages is False:
+                        private_text.append(ch)
+                    else:
+                        public_text.append(ch)
+                elif isinstance(ch, discord.VoiceChannel) and hasattr(ch, 'send'):
+                    voice_text.append(ch)
+
+            for channel in public_text + private_text + voice_text:
+                try:
+                    await channel.send(
+                        content=f"🥊 **Ring Notification for** <@{user_id}>",
+                        embed=embed,
+                    )
+                    return True
+                except Exception:
+                    continue
+
+        return False
 
     async def _schedule_cooldown_dm(self, user_id: str, discord_user_id: int, cooldown_seconds: int, cooldown_end_time: datetime):
         try:
@@ -156,17 +206,110 @@ class Ring(commands.Cog):
             embed.set_thumbnail(url=league_info['icon_url'])
             embed.set_footer(text="Slam Guru • Daily Reset • New day, new battles!")
 
-            await user.send(embed=embed)
-            logger.info(f"Sent daily reset DM to user {user_id}")
-
-        except discord.Forbidden:
-            logger.debug(f"Cannot DM user {user_id} — DMs are disabled or bot is blocked")
-        except discord.NotFound:
-            logger.debug(f"Cannot DM user {user_id} — user not found")
+            try:
+                await user.send(embed=embed)
+                logger.info(f"Sent daily reset DM to user {user_id}")
+            except discord.NotFound:
+                logger.debug(f"Cannot notify user {user_id} — user not found")
+            except (discord.Forbidden, discord.HTTPException):
+                # DM failed — try channel fallback
+                fallback_ok = await self._try_channel_fallback(discord_user_id, embed)
+                if fallback_ok:
+                    logger.info(f"Sent daily reset via channel fallback to user {user_id}")
+                else:
+                    logger.debug(f"Cannot notify user {user_id} — DM blocked & no mutual channel found")
         except asyncio.CancelledError:
             pass
         except Exception as e:
             logger.error(f"Error in daily reset DM for user {user_id}: {e}", exc_info=True)
+
+    @tasks.loop(hours=1)
+    async def daily_reset_reminder_loop(self):
+        """Background task that reminds ALL ring users when their daily matches reset,
+        regardless of whether they used /ring that day."""
+        try:
+            today = datetime.now(timezone.utc).date()
+            today_iso = today.isoformat()
+
+            # Find users who have used ring before but whose last match date is before today
+            # AND who haven't been reminded today yet
+            cursor = cast(AsyncIOMotorCursor, await db.users.find(
+                {
+                    "last_ring_match_date": {"$exists": True, "$ne": today_iso},
+                    "$or": [
+                        {"last_reset_reminder_date": {"$exists": False}},
+                        {"last_reset_reminder_date": {"$ne": today_iso}},
+                    ],
+                },
+                {"user_id": 1, "trophies": 1},
+            ))
+
+            reminded = 0
+            async for user_doc in cursor:
+                user_id = user_doc.get("user_id")
+                if not user_id:
+                    continue
+
+                discord_user_id = int(user_id)
+                trophies = user_doc.get("trophies", 0)
+                league_info = get_league_info(trophies)
+                daily_limit = 6
+
+                embed = discord.Embed(
+                    title="`🌅 Daily Ring Reset!`",
+                    description=(
+                        f"A new day has dawned in the arena! Your daily ring matches have been **refreshed**.\n\n"
+                        f"🥊 **{daily_limit}** fresh matches are waiting for you!\n"
+                        f"🏆 Current Trophies: **{trophies}**\n"
+                        f"🎖️ League: **{league_info['name']}**\n\n"
+                        f"Step into the ring and climb the ranks — use `/ring` to start battling!"
+                    ),
+                    color=discord.Color.from_rgb(245, 166, 35),
+                )
+                embed.set_thumbnail(url=league_info["icon_url"])
+                embed.set_footer(text="Slam Guru • Daily Reset • New day, new battles!")
+
+                sent = False
+                try:
+                    user = self.bot.get_user(discord_user_id) or await self.bot.fetch_user(discord_user_id)
+                    await user.send(embed=embed)
+                    sent = True
+                    logger.info(f"Sent daily reset reminder DM to user {user_id}")
+                except discord.NotFound:
+                    logger.debug(f"Cannot remind user {user_id} — user not found on Discord")
+                except (discord.Forbidden, discord.HTTPException):
+                    # DM failed — try channel fallback
+                    fallback_ok = await self._try_channel_fallback(discord_user_id, embed)
+                    if fallback_ok:
+                        sent = True
+                        logger.info(f"Sent daily reset reminder via channel fallback to user {user_id}")
+                    else:
+                        logger.debug(f"Cannot remind user {user_id} — DM blocked & no mutual channel found")
+
+                # Mark as reminded today regardless of send success to avoid retrying constantly
+                if sent:
+                    await db.users.update_one(
+                        {"user_id": user_id},
+                        {"$set": {"last_reset_reminder_date": today_iso}},
+                    )
+                    reminded += 1
+
+                # Rate-limit: small delay between users
+                await asyncio.sleep(0.5)
+
+            if reminded > 0:
+                logger.info(f"Daily reset reminder loop: reminded {reminded} user(s)")
+
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"Error in daily reset reminder loop: {e}", exc_info=True)
+
+    @daily_reset_reminder_loop.before_loop
+    async def before_daily_reset_reminder_loop(self):
+        """Wait until the bot is ready before starting the reminder loop."""
+        await self.bot.wait_until_ready()
+        logger.info("Daily reset reminder loop is ready")
 
 
     def get_highest_ovr_card(self, cards):
