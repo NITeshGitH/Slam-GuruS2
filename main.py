@@ -141,6 +141,7 @@ class WweBot(commands.Bot):
     async def _rotate_activity(self):
         try:
             from db import db
+            from datetime import datetime as dt, timezone as tz
             activity_templates = [
                 (discord.ActivityType.watching, "in {guild_count} servers"),
                 (discord.ActivityType.competing, "{user_count} wrestlers competing"),
@@ -151,14 +152,50 @@ class WweBot(commands.Bot):
                 (discord.ActivityType.playing, "/claim — daily rewards!"),
                 (discord.ActivityType.competing, "Ring Matches — earn trophies!"),
                 (discord.ActivityType.streaming, "/vote — support Slam Guru!"),
+                (discord.ActivityType.competing, "🏆 {ring_matches} ring matches played!"),
+                (discord.ActivityType.watching, "🔥 Top league: {top_league}!"),
             ]
             
             while True:
                 activity_type, template = random.choice(activity_templates)
                 guild_count = len(self.guilds)
-                # Use the new db object to get the user count
                 user_count = await db.users.count_documents({}) if db else 0
-                status_text = template.format(guild_count=guild_count, user_count=user_count)
+
+                # Ring matches aggregate and top league for presence
+                ring_matches = 0
+                top_league = "Unranked"
+                try:
+                    if db:
+                        from motor.motor_asyncio import AsyncIOMotorLatentCommandCursor
+                        from typing import cast as tc
+                        # Total ring matches across all users
+                        pipeline = [{"$group": {"_id": None, "total": {"$sum": "$activity.ring_matches"}}}]
+                        cursor = tc(AsyncIOMotorLatentCommandCursor, await db.users.aggregate(pipeline))
+                        result = await cursor.to_list(length=1)
+                        ring_matches = result[0]["total"] if result else 0
+
+                        # Top league (highest trophies user)
+                        from cogs.ring import get_league_info
+                        top_cursor = tc(AsyncIOMotorLatentCommandCursor, await db.users.aggregate([
+                            {"$sort": {"trophies": -1}}, {"$limit": 1}, {"$project": {"trophies": 1}}
+                        ]))
+                        top_result = await top_cursor.to_list(length=1)
+                        if top_result:
+                            top_league = get_league_info(top_result[0].get("trophies", 0))["name"]
+                except Exception:
+                    pass  # Silently fallback for presence — not critical
+
+                # Time-based override (occasional)
+                hour_utc = dt.now(tz.utc).hour
+                if hour_utc >= 22 or hour_utc < 5:
+                    if random.random() < 0.3:  # 30% chance to show night message
+                        activity_type = discord.ActivityType.playing
+                        template = "🌙 Late night wrestling!"
+
+                status_text = template.format(
+                    guild_count=guild_count, user_count=user_count,
+                    ring_matches=ring_matches, top_league=top_league
+                )
                 
                 await self.change_presence(activity=discord.Activity(type=activity_type, name=status_text))
                 await asyncio.sleep(60)

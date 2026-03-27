@@ -12,6 +12,7 @@ from db import db
 from config import check_rate_limit, HOME_GUILD_ID, SUPPORT_SERVER_LINK
 from utilss.checks import check_maintenance
 from utilss.ring_config_manager import ring_config
+from utilss.activity import UserActivity
 from .gameplay_pve import RingBattleHandler
 from .gameplay_utils import CardSelectView
 
@@ -56,14 +57,18 @@ class Ring(commands.Cog):
         self.bot = bot
 
     async def cog_load(self):
-        """Start the daily reset reminder loop when the cog is loaded."""
+        """Start the background reminder loops when the cog is loaded."""
         self.daily_reset_reminder_loop.start()
+        self.inactivity_reminder_loop.start()
         logger.info("Daily reset reminder loop started")
+        logger.info("Inactivity reminder loop started")
 
     async def cog_unload(self):
-        """Stop the daily reset reminder loop when the cog is unloaded."""
+        """Stop the background reminder loops when the cog is unloaded."""
         self.daily_reset_reminder_loop.cancel()
+        self.inactivity_reminder_loop.cancel()
         logger.info("Daily reset reminder loop stopped")
+        logger.info("Inactivity reminder loop stopped")
 
     async def _try_channel_fallback(
         self,
@@ -310,6 +315,92 @@ class Ring(commands.Cog):
         """Wait until the bot is ready before starting the reminder loop."""
         await self.bot.wait_until_ready()
         logger.info("Daily reset reminder loop is ready")
+
+    @tasks.loop(hours=24)
+    async def inactivity_reminder_loop(self):
+        """Background task that DMs users who haven't played ring in 3+ days."""
+        try:
+            cutoff_date = (datetime.now(timezone.utc) - timedelta(days=3)).date().isoformat()
+            today_iso = datetime.now(timezone.utc).date().isoformat()
+
+            # Find users who have played ring before but not in the last 3 days,
+            # and haven't been reminded today yet
+            cursor = cast(AsyncIOMotorCursor, await db.users.find(
+                {
+                    "last_ring_match_date": {"$exists": True, "$lt": cutoff_date},
+                    "$or": [
+                        {"last_inactivity_reminder_date": {"$exists": False}},
+                        {"last_inactivity_reminder_date": {"$ne": today_iso}},
+                    ],
+                },
+                {"user_id": 1, "trophies": 1, "last_ring_match_date": 1},
+            ))
+
+            reminded = 0
+            async for user_doc in cursor:
+                user_id = user_doc.get("user_id")
+                if not user_id:
+                    continue
+
+                discord_user_id = int(user_id)
+                trophies = user_doc.get("trophies", 0)
+                league_info = get_league_info(trophies)
+
+                last_played = user_doc.get("last_ring_match_date", "a while ago")
+
+                embed = discord.Embed(
+                    title="`🔔 We Miss You in the Ring!`",
+                    description=(
+                        f"Hey champion! You haven't stepped into the ring since **{last_played}**.\n\n"
+                        f"🏆 Your Trophies: **{trophies}**\n"
+                        f"🎖️ League: **{league_info['name']}**\n\n"
+                        f"Your rivals are climbing the ranks — don't let them pass you!\n"
+                        f"Use `/ring` to defend your position and earn more trophies!"
+                    ),
+                    color=discord.Color.from_rgb(255, 165, 0),
+                )
+                embed.set_thumbnail(url=league_info["icon_url"])
+                embed.set_footer(text="Slam Guru • Come back to the arena!")
+
+                sent = False
+                try:
+                    user = self.bot.get_user(discord_user_id) or await self.bot.fetch_user(discord_user_id)
+                    await user.send(embed=embed)
+                    sent = True
+                    logger.info(f"Sent inactivity reminder DM to user {user_id}")
+                except discord.NotFound:
+                    logger.debug(f"Cannot remind user {user_id} — user not found on Discord")
+                except (discord.Forbidden, discord.HTTPException):
+                    fallback_ok = await self._try_channel_fallback(discord_user_id, embed)
+                    if fallback_ok:
+                        sent = True
+                        logger.info(f"Sent inactivity reminder via channel fallback to user {user_id}")
+                    else:
+                        logger.debug(f"Cannot remind user {user_id} — DM blocked & no mutual channel found")
+
+                if sent:
+                    await db.users.update_one(
+                        {"user_id": user_id},
+                        {"$set": {"last_inactivity_reminder_date": today_iso}},
+                    )
+                    reminded += 1
+
+                # Rate-limit between users
+                await asyncio.sleep(0.5)
+
+            if reminded > 0:
+                logger.info(f"Inactivity reminder loop: reminded {reminded} user(s)")
+
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"Error in inactivity reminder loop: {e}", exc_info=True)
+
+    @inactivity_reminder_loop.before_loop
+    async def before_inactivity_reminder_loop(self):
+        """Wait until the bot is ready before starting the inactivity reminder loop."""
+        await self.bot.wait_until_ready()
+        logger.info("Inactivity reminder loop is ready")
 
 
     def get_highest_ovr_card(self, cards):
@@ -856,6 +947,10 @@ class Ring(commands.Cog):
                 update_payload,
                 upsert=True
             )
+
+            # Track ring activity stats
+            user_activity = UserActivity(user_id)
+            await user_activity.record_ring_result(is_win)
 
             result_embed = discord.Embed(
                 title=result_title,

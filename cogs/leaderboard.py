@@ -12,6 +12,7 @@ from motor.motor_asyncio import AsyncIOMotorCursor, AsyncIOMotorLatentCommandCur
 from datetime import datetime
 
 from cogs.ring import get_league_info
+from utilss.activity import get_title
 # Set up logging with proper format
 logger = logging.getLogger(__name__)
 
@@ -215,6 +216,33 @@ class LeaderboardDatabaseService:
         user_trophies = user_data.get("trophies", 0) if isinstance(user_data, dict) else 0
         higher_count: Any = await db.users.count_documents({"trophies": {"$gt": user_trophies}})
         return int(higher_count) + 1, user_trophies
+
+    @staticmethod
+    @with_database_retry()
+    async def get_top_users_by_ring_wins(limit=10): # type: ignore
+        """Get top users by ring wins directly from the database."""
+        cursor = cast(AsyncIOMotorCursor, await db.users.find(
+            {},
+            {"user_id": 1, "activity.ring_wins": 1}
+        )).sort("activity.ring_wins", -1).limit(limit)
+        return await cursor.to_list(length=limit)
+
+    @staticmethod
+    @with_database_retry()
+    async def get_user_rank_by_ring_wins(user_id): # type: ignore
+        """Get user rank and ring wins efficiently."""
+        user_data = await db.users.find_one(
+            {"user_id": user_id},
+            {"activity.ring_wins": 1}
+        )
+        if not user_data or not isinstance(user_data, dict) or "activity" not in user_data:
+            return None, 0
+
+        user_ring_wins = user_data.get("activity", {}).get("ring_wins", 0) if isinstance(user_data, dict) else 0
+
+        higher_count: Any = await db.users.count_documents({"activity.ring_wins": {"$gt": user_ring_wins}})
+
+        return int(higher_count) + 1, user_ring_wins
 
 class Leaderboard(commands.Cog):
     # Define the command group as a class attribute
@@ -773,6 +801,71 @@ class Leaderboard(commands.Cog):
             await interaction.followup.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in trivia leaderboard command: {e}", exc_info=True)
+            await interaction.followup.send("An error occurred while showing the leaderboard. Please try again.", ephemeral=True)
+
+    @leaderboard_group.command(name="ring", description="Show the Ring Match wins leaderboard.")
+    async def ring(self, interaction: discord.Interaction):
+        user_id = str(interaction.user.id)
+
+        try:
+            if not await check_rate_limit(user_id, "leaderboard_ring", 1, COMMAND_COOLDOWN):
+                await interaction.response.send_message(
+                    f"Please wait before using this command again.",
+                    ephemeral=True
+                )
+                return
+
+            await interaction.response.defer(thinking=True)
+
+            if not await LeaderboardDatabaseService.get_user_data(user_id):
+                await interaction.followup.send(
+                    "You don't have an account. Please use the `/reset` command to create one.",
+                    ephemeral=True
+                )
+                return
+
+            top_users = await LeaderboardDatabaseService.get_top_users_by_ring_wins(10)
+            total_users = await LeaderboardDatabaseService.get_total_users()
+
+            if not top_users:
+                await interaction.followup.send("📊 No users found on the ring wins leaderboard! Go play some `/ring` matches to be the first!", ephemeral=True)
+                return
+
+            user_rank, user_ring_wins = await LeaderboardDatabaseService.get_user_rank_by_ring_wins(user_id)
+
+            leaderboard_text = "`Top 10 Ring Champions`\n```yaml\n"
+            leaderboard_text += "Rank | Owner           | Wins  | Title\n"
+            leaderboard_text += "-----+-----------------+-------+-------------\n"
+
+            for index, user_data in enumerate(top_users):
+                raw_username = await self.get_username(user_data["user_id"], interaction)
+                formatted_username = self._format_username(raw_username, 15)
+                wins = user_data.get('activity', {}).get('ring_wins', 0)
+                title_info = get_title(wins)
+                title_name = title_info.get('emoji', '') + ' ' + title_info['name'].split(' ', 1)[-1] if ' ' in title_info['name'] else title_info['name']
+                wins_str = f"{wins}".rjust(5)
+                rank_display = f"{index + 1}".ljust(4)
+                leaderboard_text += f"{rank_display} | {formatted_username} | {wins_str} | {title_name[:13]}\n"
+
+            leaderboard_text += "```\n"
+
+            is_user_in_top10 = any(u.get("user_id") == user_id for u in top_users)
+            if not is_user_in_top10 and user_rank:
+                leaderboard_text += f"`{' '*16}📍 Your Rank{' '*16}`\n```yaml\n"
+                user_display_name = interaction.user.name
+                formatted_user = self._format_username(user_display_name, 15)
+                user_wins_str = f"{user_ring_wins}".rjust(5)
+                user_title_info = get_title(user_ring_wins)
+                user_title_name = user_title_info.get('emoji', '') + ' ' + user_title_info['name'].split(' ', 1)[-1] if ' ' in user_title_info['name'] else user_title_info['name']
+                user_rank_str = f"{user_rank}".ljust(4)
+                leaderboard_text += f"{user_rank_str} | {formatted_user} | {user_wins_str} | {user_title_name[:13]}\n"
+                leaderboard_text += "```"
+
+            embed = discord.Embed(title="`🥊 Ring Wins Leaderboard`", description=leaderboard_text, color=discord.Color.gold())
+            embed.set_footer(text=f"Total Users: {total_users}")
+            await interaction.followup.send(embed=embed)
+        except Exception as e:
+            logger.error(f"Error in ring leaderboard command: {e}", exc_info=True)
             await interaction.followup.send("An error occurred while showing the leaderboard. Please try again.", ephemeral=True)
 
 async def setup(bot):

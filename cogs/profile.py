@@ -11,6 +11,7 @@ from functools import wraps
 from utilss.checks import check_maintenance
 from typing import Optional
 from cogs.ring import get_league_info
+from utilss.activity import get_title, get_next_title
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
@@ -78,8 +79,10 @@ class Profile(commands.Cog):
             league_info = get_league_info(trophies)
             global_ranking, _ = await LeaderboardDatabaseService.get_user_rank_by_team_value(target_user_id)
 
-            # Atlas stats
+            # Activity stats
             activity = user_data.get("activity", {}) if isinstance(user_data, dict) else {}
+
+            # Atlas stats
             atlas_games = activity.get("atlas_games", 0)
             atlas_wins = activity.get("atlas_wins", 0)
             atlas_wr = round((atlas_wins / atlas_games * 100), 1) if atlas_games > 0 else 0
@@ -89,11 +92,36 @@ class Profile(commands.Cog):
             trivia_total = user_data.get("trivia_total", 0) if isinstance(user_data, dict) else 0
             trivia_acc = round((trivia_correct / trivia_total * 100), 1) if trivia_total > 0 else 0
 
+            # Ring activity stats
+            ring_matches = activity.get("ring_matches", 0)
+            ring_wins = activity.get("ring_wins", 0)
+            ring_losses = activity.get("ring_losses", 0)
+            ring_wr = round((ring_wins / ring_matches * 100), 1) if ring_matches > 0 else 0
+
+            # Title based on ring wins
+            current_title = get_title(ring_wins)
+            next_title = get_next_title(ring_wins)
+
+            # Recent Form — last 3 ring matches as ❎/✅
+            ring_history = user_data.get("ring_history", []) if isinstance(user_data, dict) else []
+            recent_results = ring_history[-3:] if ring_history else []
+            if recent_results:
+                form_str = "".join("✅" if m.get("result") == "win" else "❎" for m in recent_results)
+            else:
+                form_str = "No matches yet"
+
             embed = discord.Embed(
                 title=f"`Team Information: {target_user.display_name}`",
                 color=discord.Color.gold()
             )
             embed.set_thumbnail(url=target_user.display_avatar.url)
+
+            # Title display
+            title_line = f"{current_title['name']}"
+            if next_title:
+                wins_needed = next_title['ring_wins'] - ring_wins
+                title_line += f" — {wins_needed} wins to {next_title['name']}"
+            embed.add_field(name="🏅 Title", value=title_line, inline=False)
             
             team_stats = (f"OVR: {team_ovr}\n"
                           f"Team Value: {team_value:,} <:wcoin:1345744175068352543>\n"
@@ -104,9 +132,11 @@ class Profile(commands.Cog):
                              f"Win Streak: {win_streak}")
             embed.add_field(name="💰 Economy", value=economy_stats, inline=False)
 
-            league_stats = (f"Trophies: {trophies} 🏆\n"
-                            f"League: {league_info['name']}")
-            embed.add_field(name="🏆 Ring Match", value=league_stats, inline=False)
+            # Ring Match section — league + stats + form
+            ring_stats = (f"Trophies: {trophies} 🏆 │ League: {league_info['name']}\n"
+                          f"Matches: {ring_matches} │ W: {ring_wins} │ L: {ring_losses} │ WR: {ring_wr}%\n"
+                          f"Recent Form: {form_str}")
+            embed.add_field(name="🥊 Ring Match", value=ring_stats, inline=False)
 
             atlas_stats = f"Games: {atlas_games} │ Wins: {atlas_wins} │ WR: {atlas_wr}%"
             embed.add_field(name="🌐 Atlas", value=atlas_stats, inline=False)
