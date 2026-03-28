@@ -10,6 +10,7 @@ from typing import Optional
 from functools import wraps
 from db import db
 from config import check_rate_limit
+from utilss.vote_utils import check_and_show_vote_popup
 
 logger = logging.getLogger(__name__)
 
@@ -194,6 +195,8 @@ class Spin(commands.Cog):
         
             if spinning_msg:
                 await spinning_msg.edit(embed=result_embed)
+            
+            await check_and_show_vote_popup(interaction, user_id)
             
         except Exception as e:
             logger.error(f"Unhandled error in spin command: {e}")

@@ -16,6 +16,7 @@ from config import check_rate_limit, CARD_INVENTORY_LIMIT, SUPPORT_SERVER_LINK
 from utils import synchronize_selected_cards
 from utilss.history import log_claim_action
 from utilss.checks import check_maintenance
+from utilss.vote_utils import check_and_show_vote_popup
 
 logger = logging.getLogger(__name__)
 
@@ -660,6 +661,7 @@ class Daily(commands.Cog):
                 await interaction.followup.send(embed=daily_embed)
             
             logger.info(f"User {user_id} claimed daily rewards, streak: {new_streak}")
+            await check_and_show_vote_popup(interaction, user_id)
             
         except Exception as e:
             logger.error(f"Error in daily command: {e}")
@@ -733,6 +735,8 @@ class Daily(commands.Cog):
                 view=view
             )
             view.message = message
+            
+            await check_and_show_vote_popup(interaction, user_id)
 
         except Exception as e:
             logger.error(f"Error in weekly command: {e}", exc_info=True)
@@ -802,6 +806,8 @@ class Daily(commands.Cog):
                 view=view
             )
             view.message = message
+            
+            await check_and_show_vote_popup(interaction, user_id)
 
         except Exception as e:
             logger.error(f"Error in monthly command: {e}", exc_info=True)

@@ -307,7 +307,8 @@ class VoteCog(commands.Cog):
                     },
                     "$set": {
                         "vote_streak": streak,
-                        "last_vote_time": now
+                        "last_vote_time": now,
+                        "vote_popup_eligible": False
                     },
                     "$push": {
                         "transactions": {
@@ -1105,6 +1106,18 @@ class VoteCog(commands.Cog):
                     await user.send(embed=embed, view=view)
                     reminded_users.append(user_id)
                     self._reminded_users_this_cycle.add(user_id)
+                    
+                    # Store reminder info in DB for popup functionality
+                    try:
+                        await db.users.update_one(
+                            {"user_id": user_id},
+                            {"$set": {
+                                "vote_popup_eligible": True,
+                                "last_vote_reminder_sent": now
+                            }}
+                        )
+                    except Exception as db_error:
+                        logger.error(f"Failed to update popup eligibility for {user_id}: {db_error}")
                     
                     # Add a small delay between DMs to avoid hitting rate limits
                     await asyncio.sleep(0.5)

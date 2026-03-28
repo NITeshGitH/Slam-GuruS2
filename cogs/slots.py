@@ -10,6 +10,7 @@ import logging
 import traceback
 import asyncio
 from functools import wraps
+from utilss.vote_utils import check_and_show_vote_popup
 
 # Set up logging with proper format
 logger = logging.getLogger(__name__)
@@ -256,6 +257,7 @@ class Slots(commands.Cog):
                 await SlotsDatabaseService.update_slots_cooldown(user_id, next_spin)
                 
                 await interaction.response.send_message(embed=embed)
+                await check_and_show_vote_popup(interaction, user_id)
                 
             finally:
                 # Always remove from active games when done

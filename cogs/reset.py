@@ -81,6 +81,8 @@ class ResetDatabaseService:
             "trivia_total": 0,
             "last_vote_time": now,
             "vote_reminders_enabled": True,
+            "vote_popup_eligible": False,
+            "last_vote_reminder_sent": None,
             "created_at": now,
             "claim_history": [],
             "battle_history": [],

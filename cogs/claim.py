@@ -16,6 +16,7 @@ from discord.ui import Button, Select, View
 from utils import synchronize_selected_cards
 from utilss.history import log_claim_action
 from utilss.checks import check_maintenance
+from utilss.vote_utils import check_and_show_vote_popup
 
 logger = logging.getLogger(__name__)
 
@@ -702,6 +703,8 @@ class Claim(commands.Cog):
                 next_claim = current_time + timedelta(hours=CLAIM_COOLDOWN_HOURS)
                 await ClaimDatabaseService.update_claim_cooldown(user_id, next_claim)
                 logger.info(f"User {user_id} initiated claim for {selected_card['player_name']}")
+                
+                await check_and_show_vote_popup(interaction, user_id)
             except Exception as e:
                 logger.error(f"Error displaying claim card: {e}")
                 logger.error(traceback.format_exc())

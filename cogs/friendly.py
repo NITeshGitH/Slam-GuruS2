@@ -22,7 +22,7 @@ class Friendly(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    # ── Helper: highest OVR card ──────────────────────────────────────
+    # ── Helper: highest OVR card ───
     def get_highest_ovr_card(self, cards):
         if not cards:
             return None
