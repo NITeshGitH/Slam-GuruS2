@@ -1,11 +1,12 @@
 from utilss.hand_config_manager import DEFAULT_CONFIG
 
-TURN_TIMEOUT     = DEFAULT_CONFIG["turn_timeout"]
-TOSS_TIMEOUT     = DEFAULT_CONFIG["toss_timeout"]
-AUTO_WIN_SCORE   = DEFAULT_CONFIG["auto_win_score"]
-MIN_PIN_SCORE    = DEFAULT_CONFIG["min_pin_score"]
+TURN_TIMEOUT      = DEFAULT_CONFIG["turn_timeout"]
+TOSS_TIMEOUT      = DEFAULT_CONFIG["toss_timeout"]
+AUTO_WIN_SCORE    = DEFAULT_CONFIG["auto_win_score"]
+MIN_PIN_SCORE     = DEFAULT_CONFIG["min_pin_score"]
 MAX_RECOVERY_USES = DEFAULT_CONFIG["max_recovery_uses"]
-BAR_LENGTH       = DEFAULT_CONFIG["bar_length"]
+BAR_LENGTH        = DEFAULT_CONFIG["bar_length"]
+MAX_AFK_WARNINGS  = DEFAULT_CONFIG["max_afk_warnings"]
 
 # ── GIF Pools — Move GIFs ────────────────────────────────────────────────────
 MOVE_GIFS: dict[str, list[str]] = {

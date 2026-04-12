@@ -27,6 +27,7 @@ from hand_config import (
     AUTO_WIN_SCORE,
     MIN_PIN_SCORE,
     MAX_RECOVERY_USES,
+    MAX_AFK_WARNINGS,
 )
 from hand_engine import (
     MatchState,
@@ -77,8 +78,8 @@ async def _dm_number(
     timeout: int,
 ) -> Optional[int]:
     """
-    DM a user with `prompt`, wait for their numeric reply within `timeout` seconds.
-    Returns the integer reply or None on timeout / invalid input.
+    DM a user with `prompt`, wait for a valid numeric reply within `timeout` seconds.
+    Re-prompts on invalid input (consuming remaining time). Returns None only on timeout.
     """
     try:
         user = bot.get_user(user_id) or await bot.fetch_user(user_id)
@@ -93,26 +94,28 @@ async def _dm_number(
             and m.content.strip().lstrip("-").isdigit()
         )
 
-    try:
-        msg = await bot.wait_for("message", check=check, timeout=timeout)
-        val = int(msg.content.strip())
-        if val in valid_set:
-            try:
-                await msg.add_reaction("✅")
-            except Exception:
-                pass
-            return val
-        await user.send(
-            f"❌ Invalid input `{val}`. "
-            f"Please enter one of: {', '.join(str(v) for v in sorted(valid_set))}"
-        )
-        return None
-    except asyncio.TimeoutError:
+    loop = asyncio.get_event_loop()
+    deadline = loop.time() + timeout
+
+    while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return None
         try:
-            await user.send(f"⌛ You took too long to respond. Turn forfeited!")
-        except Exception:
-            pass
-        return None
+            msg = await bot.wait_for("message", check=check, timeout=remaining)
+            val = int(msg.content.strip())
+            if val in valid_set:
+                try:
+                    await msg.add_reaction("✅")
+                except Exception:
+                    pass
+                return val
+            await user.send(
+                f"❌ Invalid input `{val}`. "
+                f"Please enter one of: {', '.join(str(v) for v in sorted(valid_set))}"
+            )
+        except asyncio.TimeoutError:
+            return None
 
 
 def _build_lobby_embed(
@@ -942,6 +945,8 @@ class Hand(commands.Cog):
 
         hot_tags_counter: dict[int, int] = {}
         move_counter: dict[int, dict[str, int]] = {}
+        afk_warnings: dict[int, int] = {}
+        bot = self.bot
 
         def _inc_move(uid: int, move: str) -> None:
             move_counter.setdefault(uid, {})
@@ -959,6 +964,7 @@ class Hand(commands.Cog):
                 "max_recovery_uses": cfg.get("max_recovery_uses", 2),
                 "recovery_debuff": cfg.get("recovery_debuff", 10),
             }
+            max_afk: int = cfg.get("max_afk_warnings", MAX_AFK_WARNINGS)
 
             # ── Build prompts ─────────────────────────────────
             can_pin_this_turn = can_pin(attacker)
@@ -1001,36 +1007,36 @@ class Hand(commands.Cog):
             )
             atk_input, def_input = await asyncio.gather(atk_task, def_task)
 
-            # ── Timeout / forfeit handling ────────────────────
-            if atk_input is None and def_input is None:
-                # Both timed out — attacker forfeits
+            # ── AFK / Timeout handling ────────────────────────
+            atk_afk = atk_input is None
+            def_afk = def_input is None
+
+            if atk_afk:
+                afk_warnings[attacker.user_id] = afk_warnings.get(attacker.user_id, 0) + 1
+            if def_afk:
+                afk_warnings[defender.user_id] = afk_warnings.get(defender.user_id, 0) + 1
+
+            atk_strikes = afk_warnings.get(attacker.user_id, 0)
+            def_strikes = afk_warnings.get(defender.user_id, 0)
+
+            # Both hit the limit simultaneously → cancel, no result
+            if atk_afk and def_afk and atk_strikes > max_afk and def_strikes > max_afk:
                 await channel.send(
-                    f"⌛ **{attacker.name}** didn't respond! Match forfeited."
+                    f"⚠️ **Both players went AFK!** Match has been **cancelled** — no result recorded."
                 )
                 match.finished = True
-                match.winner_id = defender.user_id
-                match.winner_name = defender.name
-                match.result_type = "timeout"
-                final_embed = _build_final_embed(match, defender.name, "timeout")
-                gif_url = _misc_gif("timeout_forfeit")
-                if gif_url:
-                    final_embed.set_image(url=gif_url)
-                await channel.send(embed=final_embed)
-                await _record_match_result(
-                    match, defender, attacker, "timeout",
-                    mode == "tag", hot_tags_counter.get(defender.user_id, 0)
-                )
                 return
 
-            if atk_input is None:
-                await channel.send(
-                    f"⌛ **{attacker.name}** didn't respond! "
-                    f"**{defender.name}** wins by forfeit!"
-                )
+            # Attacker hit the limit → forfeit
+            if atk_afk and atk_strikes > max_afk:
                 match.finished = True
                 match.winner_id = defender.user_id
                 match.winner_name = defender.name
                 match.result_type = "forfeit"
+                await channel.send(
+                    f"☠️ **{attacker.name}** went AFK {atk_strikes} times — "
+                    f"**{defender.name}** wins by forfeit!"
+                )
                 final_embed = _build_final_embed(match, defender.name, "forfeit")
                 gif_url = _misc_gif("timeout_forfeit")
                 if gif_url:
@@ -1042,14 +1048,58 @@ class Hand(commands.Cog):
                 )
                 return
 
-            if def_input is None:
-                # Defender didn't respond — auto-assign a random number
-                def_input = random.randint(1, 6)
+            # Defender hit the limit → forfeit (attacker wins)
+            if def_afk and def_strikes > max_afk:
+                match.finished = True
+                match.winner_id = attacker.user_id
+                match.winner_name = attacker.name
+                match.result_type = "forfeit"
+                await channel.send(
+                    f"☠️ **{defender.name}** went AFK {def_strikes} times — "
+                    f"**{attacker.name}** wins by forfeit!"
+                )
+                final_embed = _build_final_embed(match, attacker.name, "forfeit")
+                gif_url = _misc_gif("timeout_forfeit")
+                if gif_url:
+                    final_embed.set_image(url=gif_url)
+                await channel.send(embed=final_embed)
+                await _record_match_result(
+                    match, attacker, defender, "forfeit",
+                    mode == "tag", hot_tags_counter.get(attacker.user_id, 0)
+                )
+                return
+
+            # AFK warning(s) — auto-pick and announce
+            if atk_afk:
+                atk_input = random.randint(1, 6)
+                if can_pin_this_turn and atk_input == 0:
+                    atk_input = random.randint(1, 6)
+                await channel.send(
+                    f"⚠️ **{attacker.name}** didn't respond! "
+                    f"(AFK Warning **{atk_strikes}/{max_afk}**) — auto-picked `{atk_input}`."
+                )
                 try:
-                    duser = self.bot.get_user(defender.user_id) or await self.bot.fetch_user(defender.user_id)
+                    auser = bot.get_user(attacker.user_id) or await bot.fetch_user(attacker.user_id)
+                    await auser.send(
+                        f"⚠️ **AFK Warning {atk_strikes}/{max_afk}** — "
+                        f"you didn't respond in time! "
+                        f"{'One more AFK and you forfeit!' if atk_strikes >= max_afk else 'Respond next turn!'}"
+                    )
+                except Exception:
+                    pass
+
+            if def_afk:
+                def_input = random.randint(1, 6)
+                await channel.send(
+                    f"⚠️ **{defender.name}** didn't respond! "
+                    f"(AFK Warning **{def_strikes}/{max_afk}**) — auto-picked `{def_input}`."
+                )
+                try:
+                    duser = bot.get_user(defender.user_id) or await bot.fetch_user(defender.user_id)
                     await duser.send(
-                        f"⌛ You didn't respond in time! "
-                        f"The bot auto-picked **{def_input}** for you."
+                        f"⚠️ **AFK Warning {def_strikes}/{max_afk}** — "
+                        f"you didn't respond in time! "
+                        f"{'One more AFK and you forfeit!' if def_strikes >= max_afk else 'Respond next turn!'}"
                     )
                 except Exception:
                     pass
@@ -1060,6 +1110,7 @@ class Hand(commands.Cog):
             atk_name_before = attacker.name
             def_name_before = defender.name
 
+            assert atk_input is not None and def_input is not None
             result = process_turn(match, atk_input, def_input, engine_config)
 
             # ── Interactive pin sequence ─────────────────────────

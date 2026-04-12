@@ -21,6 +21,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "lobby_timeout_tag":     180,
     "flag_cache_ttl":        60,
     "stats_cache_ttl":       1800,
+    "max_afk_warnings":      2,
     "gap_table": {
         "0": {"name": "Blocked",  "points": 0},
         "1": {"name": "Punch",    "points": 2},
@@ -51,6 +52,7 @@ EDITABLE_KEYS: dict[str, dict[str, Any]] = {
     "lobby_timeout_tag":     {"type": int, "min": 30,  "max": 600},
     "flag_cache_ttl":        {"type": int, "min": 10,  "max": 300},
     "stats_cache_ttl":       {"type": int, "min": 60,  "max": 7200},
+    "max_afk_warnings":      {"type": int, "min": 1,   "max": 5},
 }
 
 
