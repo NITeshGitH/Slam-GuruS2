@@ -14,6 +14,7 @@ class JoinMatchView(discord.ui.View):
         self.joiner_id: Optional[int] = None
         self.joiner_name: str = ""
         self.joined = False
+        self.cancelled = False
 
     @discord.ui.button(
         label="⚔️ Join Match",
@@ -45,12 +46,32 @@ class JoinMatchView(discord.ui.View):
         await interaction.response.edit_message(view=self)
         self.stop()
 
-    async def on_timeout(self):
-        """Disable the button when the lobby expires."""
+    @discord.ui.button(
+        label="Cancel",
+        style=discord.ButtonStyle.danger,
+        custom_id="hand_cancel_match",
+    )
+    async def cancel_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        if interaction.user.id != self.host_id:
+            await interaction.response.send_message(
+                "Only the host can cancel the lobby!", ephemeral=True
+            )
+            return
+
+        self.cancelled = True
         for child in self.children:
             if isinstance(child, discord.ui.Button):
                 child.disabled = True
-                child.label = "⌛ Match Expired"
+        button.label = "❌ Cancelled"
+        await interaction.response.edit_message(view=self)
+        self.stop()
+
+    async def on_timeout(self):
+        for child in self.children:
+            if isinstance(child, discord.ui.Button):
+                child.disabled = True
                 child.style = discord.ButtonStyle.secondary
         self.stop()
 
@@ -69,13 +90,14 @@ class TagTeamLobbyView(discord.ui.View):
         self.partner_a_name: str = ""
         self.partner_b_id: Optional[int] = None
         self.partner_b_name: str = ""
+        self.cancelled = False
         self._check_ready_called = False
 
     def _is_ready(self) -> bool:
         return self.partner_a_id is not None and self.partner_b_id is not None
 
     @discord.ui.button(
-        label="🔴 Join Team Red (Partner A)",
+        label="🔴 Join Red",
         style=discord.ButtonStyle.danger,
         custom_id="hand_join_team_a",
     )
@@ -109,7 +131,7 @@ class TagTeamLobbyView(discord.ui.View):
             self.stop()
 
     @discord.ui.button(
-        label="🔵 Join Team Blue (Partner B)",
+        label="🔵 Join Blue",
         style=discord.ButtonStyle.primary,
         custom_id="hand_join_team_b",
     )
@@ -141,6 +163,28 @@ class TagTeamLobbyView(discord.ui.View):
 
         if self._is_ready():
             self.stop()
+
+    @discord.ui.button(
+        label="Cancel",
+        style=discord.ButtonStyle.secondary,
+        custom_id="hand_cancel_tag",
+    )
+    async def cancel_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        if interaction.user.id not in (self.captain_a_id, self.captain_b_id):
+            await interaction.response.send_message(
+                "Only captains can cancel the lobby!", ephemeral=True
+            )
+            return
+
+        self.cancelled = True
+        for child in self.children:
+            if isinstance(child, discord.ui.Button):
+                child.disabled = True
+        button.label = "❌ Cancelled"
+        await interaction.response.edit_message(view=self)
+        self.stop()
 
     async def on_timeout(self):
         for child in self.children:

@@ -103,15 +103,14 @@ def get_score_tier(score: int) -> int:
     return (score // 10) * 10
 
 
-def resolve_toss(pick_a: int, pick_b: int) -> str:
-    roll = random.randint(1, 5)
-    diff_a = abs(pick_a - roll)
-    diff_b = abs(pick_b - roll)
+def resolve_toss(pick_a: int, pick_b: int, bot_roll: int) -> str:
+    diff_a = abs(pick_a - bot_roll)
+    diff_b = abs(pick_b - bot_roll)
     if diff_a < diff_b:
         return "a"
     elif diff_b < diff_a:
         return "b"
-    return "tie"
+    return random.choice(("a", "b"))
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

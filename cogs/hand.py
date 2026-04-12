@@ -39,6 +39,7 @@ from hand_engine import (
 )
 from views.hand_views import JoinMatchView, TagTeamLobbyView
 from hand_flag import hand_flag
+from utilss.hand_config_manager import hand_config_mgr
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +94,10 @@ async def _dm_number(
         msg = await bot.wait_for("message", check=check, timeout=timeout)
         val = int(msg.content.strip())
         if val in valid_set:
+            try:
+                await msg.add_reaction("✅")
+            except Exception:
+                pass
             return val
         await user.send(
             f"❌ Invalid input `{val}`. "
@@ -414,34 +419,14 @@ class Hand(commands.Cog):
         description="Hand-based PvP wrestling — pick numbers, deal moves, pin your opponent!",
     )
 
-    @hand_group.command(name="create", description="Create a new Hand PvP match in this channel.")
-    @check_maintenance()
-    @app_commands.describe(
-        mode="Match type: singles (1v1) or tag (2v2)",
-        opponent="(Tag mode) Tag your co-captain / direct opponent.",
-        partner_a="(Tag mode) Your partner / Team Red's second player.",
-        partner_b="(Tag mode) Opponent's partner / Team Blue's second player.",
-    )
-    @app_commands.choices(mode=[
-        app_commands.Choice(name="Singles (1v1)", value="singles"),
-        app_commands.Choice(name="Tag Team (2v2)", value="tag"),
-    ])
-    async def hand_create(
-        self,
-        interaction: discord.Interaction,
-        mode: app_commands.Choice[str],
-        opponent: Optional[discord.User] = None,
-        partner_a: Optional[discord.User] = None,
-        partner_b: Optional[discord.User] = None,
-    ):
+    async def _guard_hand_access(self, interaction: discord.Interaction) -> bool:
         channel = interaction.channel
         if not isinstance(channel, discord.TextChannel):
             await interaction.response.send_message(
                 "This command can only be used in text channels.", ephemeral=True
             )
-            return
+            return False
 
-        # ── Feature flag access guard ────────────────────────
         if not await hand_flag.is_user_allowed(interaction.user.id):
             await interaction.response.send_message(
                 "🚧 **Hand Match is currently unavailable.**\n"
@@ -449,7 +434,7 @@ class Hand(commands.Cog):
                 "Please use other available commands in the meantime.",
                 ephemeral=True,
             )
-            return
+            return False
 
         if channel.id in self.active_matches:
             await interaction.response.send_message(
@@ -457,51 +442,30 @@ class Hand(commands.Cog):
                 "Finish it before starting a new one.",
                 ephemeral=True,
             )
+            return False
+
+        return True
+
+    @hand_group.command(name="singles", description="Start a 1v1 Hand PvP match.")
+    @check_maintenance()
+    @app_commands.describe(opponent="Challenge a specific user directly (optional).")
+    async def hand_singles(
+        self,
+        interaction: discord.Interaction,
+        opponent: Optional[discord.User] = None,
+    ):
+        if not await self._guard_hand_access(interaction):
             return
 
-        mode_val = mode.value
+        channel = cast(discord.TextChannel, interaction.channel)
+        host = interaction.user
 
-        # ── SINGLES ──────────────────────────────────────────
-        if mode_val == "singles":
-            await interaction.response.defer()
-            host = interaction.user
-            lobby_embed = _build_lobby_embed(host.display_name, host.display_avatar.url, mode_val)
-            view = JoinMatchView(host_id=host.id)
-            lobby_msg = await interaction.followup.send(embed=lobby_embed, view=view)
-
-            await view.wait()
-
-            if not view.joined or view.joiner_id is None:
-                lobby_embed.color = 0x95A5A6
-                lobby_embed.title = "🤼 HAND MATCH — Lobby Expired"
-                await interaction.edit_original_response(embed=lobby_embed, view=None)
-                return
-
-            player_a = PlayerState(user_id=host.id, name=host.display_name)
-            player_b = PlayerState(user_id=view.joiner_id, name=view.joiner_name)
-
-            await self._run_singles_match(
-                interaction=interaction,
-                channel=channel,
-                player_a=player_a,
-                player_b=player_b,
-            )
-
-        # ── TAG TEAM ─────────────────────────────────────────
-        else:
-            if opponent is None:
+        if opponent:
+            if opponent.id == host.id:
                 await interaction.response.send_message(
-                    "Tag mode requires you to mention an `opponent` (the other team's captain).",
-                    ephemeral=True,
+                    "You can't challenge yourself!", ephemeral=True
                 )
                 return
-
-            if opponent.id == interaction.user.id:
-                await interaction.response.send_message(
-                    "You can't be your own opponent!", ephemeral=True
-                )
-                return
-
             if opponent.bot:
                 await interaction.response.send_message(
                     "You can't challenge a bot!", ephemeral=True
@@ -509,65 +473,141 @@ class Hand(commands.Cog):
                 return
 
             await interaction.response.defer()
-            captain_a = interaction.user
-            captain_b = opponent
+            player_a = PlayerState(user_id=host.id, name=host.display_name)
+            player_b = PlayerState(user_id=opponent.id, name=opponent.display_name)
 
-            # ── If both partners already supplied via slash params ──
-            if partner_a and partner_b:
-                # Quick validation
-                ids = {captain_a.id, captain_b.id, partner_a.id, partner_b.id}
-                if len(ids) != 4:
-                    await interaction.followup.send(
-                        "All 4 players must be different users.", ephemeral=True
-                    )
-                    return
-                p_a_name = partner_a.display_name
-                p_b_name = partner_b.display_name
-                pa_id = partner_a.id
-                pb_id = partner_b.id
-            else:
-                # ── Wait for partners to click buttons ──
-                lobby_embed = discord.Embed(
-                    title="🤼 TAG MATCH — Lobby Open!",
-                    description=(
-                        f"🔴 **Captain A (Red):** {captain_a.display_name}\n"
-                        f"🔵 **Captain B (Blue):** {captain_b.display_name}\n\n"
-                        f"Partners: click your team's button to join!\n"
-                        f"*(Captains cannot click their own team's button)*"
-                    ),
-                    color=COLOR_LOBBY,
-                )
-                tag_view = TagTeamLobbyView(
-                    captain_a_id=captain_a.id,
-                    captain_b_id=captain_b.id,
-                )
-                await interaction.followup.send(embed=lobby_embed, view=tag_view)
-                await tag_view.wait()
-
-                if tag_view.partner_a_id is None or tag_view.partner_b_id is None:
-                    await interaction.edit_original_response(
-                        content="Tag match lobby expired — not all partners joined.",
-                        view=None,
-                    )
-                    return
-
-                pa_id    = tag_view.partner_a_id
-                p_a_name = tag_view.partner_a_name
-                pb_id    = tag_view.partner_b_id
-                p_b_name = tag_view.partner_b_name
-
-            await self._run_tag_match(
+            await self._run_singles_match(
                 interaction=interaction,
                 channel=channel,
-                captain_a_id=captain_a.id,
-                captain_a_name=captain_a.display_name,
-                captain_b_id=captain_b.id,
-                captain_b_name=captain_b.display_name,
-                partner_a_id=pa_id,
-                partner_a_name=p_a_name,
-                partner_b_id=pb_id,
-                partner_b_name=p_b_name,
+                player_a=player_a,
+                player_b=player_b,
             )
+            return
+
+        await interaction.response.defer()
+        lobby_embed = _build_lobby_embed(host.display_name, host.display_avatar.url, "singles")
+        view = JoinMatchView(host_id=host.id)
+        await interaction.followup.send(embed=lobby_embed, view=view)
+
+        await view.wait()
+
+        if view.cancelled:
+            lobby_embed.color = 0x95A5A6
+            lobby_embed.title = "🤼 HAND MATCH — Lobby Cancelled"
+            await interaction.edit_original_response(embed=lobby_embed, view=None)
+            return
+
+        if not view.joined or view.joiner_id is None:
+            lobby_embed.color = 0x95A5A6
+            lobby_embed.title = "🤼 HAND MATCH — Lobby Expired"
+            await interaction.edit_original_response(embed=lobby_embed, view=None)
+            return
+
+        player_a = PlayerState(user_id=host.id, name=host.display_name)
+        player_b = PlayerState(user_id=view.joiner_id, name=view.joiner_name)
+
+        await self._run_singles_match(
+            interaction=interaction,
+            channel=channel,
+            player_a=player_a,
+            player_b=player_b,
+        )
+
+    @hand_group.command(name="tag", description="Start a 2v2 Tag Team Hand PvP match.")
+    @check_maintenance()
+    @app_commands.describe(
+        opponent="The other team's captain.",
+        partner_a="Your partner (Team Red's second player).",
+        partner_b="Opponent's partner (Team Blue's second player).",
+    )
+    async def hand_tag(
+        self,
+        interaction: discord.Interaction,
+        opponent: discord.User,
+        partner_a: Optional[discord.User] = None,
+        partner_b: Optional[discord.User] = None,
+    ):
+        if not await self._guard_hand_access(interaction):
+            return
+
+        channel = cast(discord.TextChannel, interaction.channel)
+
+        if opponent.id == interaction.user.id:
+            await interaction.response.send_message(
+                "You can't be your own opponent!", ephemeral=True
+            )
+            return
+
+        if opponent.bot:
+            await interaction.response.send_message(
+                "You can't challenge a bot!", ephemeral=True
+            )
+            return
+
+        await interaction.response.defer()
+        captain_a = interaction.user
+        captain_b = opponent
+
+        if partner_a and partner_b:
+            ids = {captain_a.id, captain_b.id, partner_a.id, partner_b.id}
+            if len(ids) != 4:
+                await interaction.followup.send(
+                    "All 4 players must be different users.", ephemeral=True
+                )
+                return
+            p_a_name = partner_a.display_name
+            p_b_name = partner_b.display_name
+            pa_id = partner_a.id
+            pb_id = partner_b.id
+        else:
+            lobby_embed = discord.Embed(
+                title="🤼 TAG MATCH — Lobby Open!",
+                description=(
+                    f"🔴 **Captain A (Red):** {captain_a.display_name}\n"
+                    f"🔵 **Captain B (Blue):** {captain_b.display_name}\n\n"
+                    f"Partners: click your team's button to join!\n"
+                    f"*(Captains cannot click their own team's button)*"
+                ),
+                color=COLOR_LOBBY,
+            )
+            tag_view = TagTeamLobbyView(
+                captain_a_id=captain_a.id,
+                captain_b_id=captain_b.id,
+            )
+            await interaction.followup.send(embed=lobby_embed, view=tag_view)
+            await tag_view.wait()
+
+            if tag_view.cancelled:
+                await interaction.edit_original_response(
+                    content="Tag match lobby cancelled by a captain.",
+                    view=None,
+                )
+                return
+
+            if tag_view.partner_a_id is None or tag_view.partner_b_id is None:
+                await interaction.edit_original_response(
+                    content="Tag match lobby expired — not all partners joined.",
+                    view=None,
+                )
+                return
+
+            pa_id    = tag_view.partner_a_id
+            p_a_name = tag_view.partner_a_name
+            pb_id    = tag_view.partner_b_id
+            p_b_name = tag_view.partner_b_name
+
+        await self._run_tag_match(
+            interaction=interaction,
+            channel=channel,
+            captain_a_id=captain_a.id,
+            captain_a_name=captain_a.display_name,
+            captain_b_id=captain_b.id,
+            captain_b_name=captain_b.display_name,
+            partner_a_id=pa_id,
+            partner_a_name=p_a_name,
+            partner_b_id=pb_id,
+            partner_b_name=p_b_name,
+        )
 
     @hand_group.command(name="join", description="Join an open Hand PvP lobby in this channel.")
     async def hand_join(self, interaction: discord.Interaction):
@@ -637,20 +677,7 @@ class Hand(commands.Cog):
                 return "a"
 
             bot_roll = random.randint(1, 5)
-            result = resolve_toss(pick_a, pick_b)
-
-            if result == "tie":
-                tie_embed = discord.Embed(
-                    title="🔁 Toss Tied!",
-                    description=(
-                        f"Both players picked equally close numbers "
-                        f"(Bot rolled **{bot_roll}**)!\n"
-                        f"Re-tossing..."
-                    ),
-                    color=COLOR_TOSS,
-                )
-                await channel.send(embed=tie_embed)
-                continue
+            result = resolve_toss(pick_a, pick_b, bot_roll)
 
             winner_name = player_a.name if result == "a" else player_b.name
             toss_result_embed = discord.Embed(
@@ -791,6 +818,16 @@ class Hand(commands.Cog):
             attacker = match.attacker
             defender = match.defender
 
+            cfg = await hand_config_mgr.get_config()
+            engine_config = {
+                "gap_table": {int(k): (v["name"], v["points"]) for k, v in cfg.get("gap_table", {}).items()},
+                "pin_thresholds": {int(k): int(v) for k, v in cfg.get("pin_thresholds", {}).items()},
+                "min_pin_score": cfg.get("min_pin_score", 30),
+                "auto_win_score": cfg.get("auto_win_score", 80),
+                "max_recovery_uses": cfg.get("max_recovery_uses", 2),
+                "recovery_debuff": cfg.get("recovery_debuff", 10),
+            }
+
             # ── Build prompts ─────────────────────────────────
             can_pin_this_turn = can_pin(attacker)
             pin_hint = " or `0` to **Pin**" if can_pin_this_turn else ""
@@ -891,7 +928,7 @@ class Hand(commands.Cog):
             atk_name_before = attacker.name
             def_name_before = defender.name
 
-            result = process_turn(match, atk_input, def_input)
+            result = process_turn(match, atk_input, def_input, engine_config)
 
             if result.hot_tag:
                 hot_tags_counter[atk_uid_before] = hot_tags_counter.get(atk_uid_before, 0) + 1

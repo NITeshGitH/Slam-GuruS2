@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from datetime import datetime, timezone, timedelta
-from typing import Any, Optional
+from typing import Any, Optional, cast
 from pymongo.results import UpdateResult
 from db import db
 
@@ -109,7 +109,7 @@ class HandConfigManager:
                 await self._ensure_exists()
                 doc = await db.hand_settings.find_one({"_id": "hand_settings"})
                 if doc:
-                    self._config_cache    = dict(doc)
+                    self._config_cache    = cast(dict[str, Any], doc)
                     self._cache_timestamp = now
                     logger.info("[HandConfig] Config loaded from DB")
                     return dict(self._config_cache)
@@ -130,11 +130,11 @@ class HandConfigManager:
     async def update_config(self, updates: dict[str, Any]) -> bool:
         try:
             updates["last_updated"] = datetime.now(timezone.utc)
-            result: UpdateResult = await db.hand_settings.update_one(
+            result = cast(UpdateResult, await db.hand_settings.update_one(
                 {"_id": "hand_settings"},
                 {"$set": updates},
                 upsert=True,
-            )
+            ))
             if result.modified_count > 0 or result.upserted_id:
                 logger.info(f"[HandConfig] Updated: {updates}")
                 await self.refresh_cache()
