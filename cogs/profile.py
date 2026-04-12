@@ -115,7 +115,7 @@ class Profile(commands.Cog):
                 description=(
                     f"**{current_title['name']}**"
                     + (
-                        f" — *{next_title['ring_wins'] - ring_wins} wins to {next_title['name']}*"
+                        f" → *{next_title['ring_wins'] - ring_wins} wins to {next_title['name']}*"
                         if next_title else ""
                     )
                 ),
