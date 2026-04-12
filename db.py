@@ -40,6 +40,9 @@ class Database:
         self.lfam_config = LoggingCollectionProxy(self._db["lfam_config"])
         self.ring_config = LoggingCollectionProxy(self._db["ring_config"])
         self.announcements = LoggingCollectionProxy(self._db["announcements"])
+        self.hand_matches  = LoggingCollectionProxy(self._db["hand_matches"])
+        self.hand_flag     = LoggingCollectionProxy(self._db["hand_flag"])
+        self.hand_settings = LoggingCollectionProxy(self._db["hand_settings"])
 
     async def init_indexes(self):
         try:

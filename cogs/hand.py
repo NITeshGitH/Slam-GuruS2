@@ -1,0 +1,966 @@
+import discord
+from discord.ext import commands
+from discord import app_commands
+
+import asyncio
+import logging
+import random
+import uuid
+from datetime import datetime, timezone
+from typing import Optional, cast
+
+from db import db
+from utilss.checks import check_maintenance
+
+from hand_config import (
+    TURN_TIMEOUT,
+    TOSS_TIMEOUT,
+    COLOR_ATTACKER_AHEAD,
+    COLOR_DEFENDER_AHEAD,
+    COLOR_TIED,
+    COLOR_MATCH_OVER,
+    COLOR_LOBBY,
+    COLOR_TOSS,
+    MOVE_GIFS,
+    MISC_GIFS,
+    build_score_bar,
+    AUTO_WIN_SCORE,
+    MIN_PIN_SCORE,
+    MAX_RECOVERY_USES,
+)
+from hand_engine import (
+    MatchState,
+    PlayerState,
+    TeamState,
+    TurnResult,
+    process_turn,
+    resolve_toss,
+    can_pin,
+)
+from views.hand_views import JoinMatchView, TagTeamLobbyView
+from hand_flag import hand_flag
+
+logger = logging.getLogger(__name__)
+
+
+def _gif(pool: dict[str, list[str]], key: str) -> str:
+    """Pick a random GIF URL from the given pool / key."""
+    urls = pool.get(key, [])
+    return random.choice(urls) if urls else ""
+
+
+def _move_gif(move_name: str) -> str:
+    return _gif(MOVE_GIFS, move_name)
+
+
+def _misc_gif(event: str) -> str:
+    return _gif(MISC_GIFS, event)
+
+
+def _embed_color(a_score: int, d_score: int) -> int:
+    if a_score > d_score:
+        return COLOR_ATTACKER_AHEAD
+    elif d_score > a_score:
+        return COLOR_DEFENDER_AHEAD
+    return COLOR_TIED
+
+
+async def _dm_number(
+    bot: commands.Bot,
+    user_id: int,
+    prompt: str,
+    valid_set: set[int],
+    timeout: int,
+) -> Optional[int]:
+    """
+    DM a user with `prompt`, wait for their numeric reply within `timeout` seconds.
+    Returns the integer reply or None on timeout / invalid input.
+    """
+    try:
+        user = bot.get_user(user_id) or await bot.fetch_user(user_id)
+        await user.send(prompt)
+    except (discord.Forbidden, discord.NotFound):
+        return None
+
+    def check(m: discord.Message) -> bool:
+        return (
+            m.author.id == user_id
+            and isinstance(m.channel, discord.DMChannel)
+            and m.content.strip().lstrip("-").isdigit()
+        )
+
+    try:
+        msg = await bot.wait_for("message", check=check, timeout=timeout)
+        val = int(msg.content.strip())
+        if val in valid_set:
+            return val
+        await user.send(
+            f"❌ Invalid input `{val}`. "
+            f"Please enter one of: {', '.join(str(v) for v in sorted(valid_set))}"
+        )
+        return None
+    except asyncio.TimeoutError:
+        try:
+            await user.send(f"⌛ You took too long to respond. Turn forfeited!")
+        except Exception:
+            pass
+        return None
+
+
+def _build_lobby_embed(
+    host_name: str,
+    host_avatar: str,
+    mode: str,
+) -> discord.Embed:
+    embed = discord.Embed(
+        title="🤼 HAND MATCH — Lobby Open!",
+        description=(
+            f"**{host_name}** is challenging someone to a Hand Match!\n\n"
+            f"**Mode:** `{mode.capitalize()}`\n"
+            f"**Rules:**\n"
+            f"> Each turn: both players DM a number **1–6**\n"
+            f"> Gap between numbers determines the move & points\n"
+            f"> First to **{AUTO_WIN_SCORE} pts** wins by Referee Stoppage\n"
+            f"> Or attempt a **Pin** (input `0`) at **{MIN_PIN_SCORE}+ pts**\n"
+        ),
+        color=COLOR_LOBBY,
+    )
+    embed.set_thumbnail(url=host_avatar)
+    embed.set_footer(text="Slam Guru • Hand PvP • Click the button below to join!")
+    return embed
+
+
+def _build_turn_embed(
+    result: TurnResult,
+    match: MatchState,
+    turn_number: int,
+    attacker_name: str,
+    defender_name: str,
+    mode: str,
+) -> discord.Embed:
+    """Build the per-turn result embed with GIF image."""
+
+    a_score = result.attacker_score_after
+    d_score = result.defender_score_after
+    color = _embed_color(
+        match.attacker.score,
+        match.defender.score,
+    )
+
+    embed = discord.Embed(
+        title=f"🤼 HAND MATCH — Turn {turn_number}",
+        color=color,
+        timestamp=datetime.now(timezone.utc),
+    )
+
+    # ── Scoreboard ──────────────────────────────────────────
+    # After role swap, new attacker = match.attacker
+    # For display we show the players as they were THIS turn
+    a_bar = build_score_bar(a_score if result.roles_swapped else match.attacker.score)
+    d_bar = build_score_bar(d_score if result.roles_swapped else match.defender.score)
+
+    # Use the "before-swap" names for the score display
+    embed.add_field(
+        name="📊 Scoreboard",
+        value=(
+            f"⚔️ **{attacker_name}** (Attacker)\n"
+            f"`{build_score_bar(result.attacker_score_after)} {result.attacker_score_after}/{AUTO_WIN_SCORE}`\n\n"
+            f"🛡️ **{defender_name}** (Defender)\n"
+            f"`{build_score_bar(result.defender_score_after)} {result.defender_score_after}/{AUTO_WIN_SCORE}`"
+        ),
+        inline=False,
+    )
+
+    gif_url = ""
+
+    # ── Pin attempt section ──────────────────────────────────
+    if result.pin_attempted:
+        if result.pin_invalid:
+            embed.add_field(
+                name="🚫 Pin Rejected!",
+                value=(
+                    f"**{attacker_name}** tried to pin but their score is too low!\n"
+                    f"Need at least **{match.attacker.pin_lock_threshold} pts** to attempt a pin."
+                ),
+                inline=False,
+            )
+        else:
+            embed.add_field(
+                name="📌 Pin Attempt!",
+                value=(
+                    f"**{attacker_name}** goes for the cover!\n"
+                    f"Kick-out roll: **{result.kickout_roll}** "
+                    f"(defender needed ≤ {result.kickout_ceiling} to survive)"
+                ),
+                inline=False,
+            )
+            gif_url = _misc_gif("pin_attempt")
+            embed.set_image(url=gif_url)
+
+            if result.pin_success:
+                embed.add_field(
+                    name="🔔 1 — 2 — 3! IT'S OVER!",
+                    value=f"**{attacker_name}** wins by **PIN**! 🏆",
+                    inline=False,
+                )
+                gif_url = _misc_gif("pin_win")
+                embed.set_image(url=gif_url)
+            else:
+                embed.add_field(
+                    name="💥 Kickout!",
+                    value=(
+                        f"**{defender_name}** kicks out at {result.kickout_roll}!\n"
+                        f"📌 New pin lock: **{attacker_name}** must reach "
+                        f"**{match.attacker.pin_lock_threshold} pts** for the next attempt."
+                    ),
+                    inline=False,
+                )
+                gif_url = _misc_gif("kickout")
+                embed.set_image(url=gif_url)
+
+    # ── Tag section ──────────────────────────────────────────
+    elif result.tag_happened:
+        if result.hot_tag:
+            embed.add_field(
+                name="🔥 HOT TAG!",
+                value=(
+                    f"**{attacker_name}** makes the HOT TAG to **{result.new_legal_player_name}**!\n"
+                    f"🔻 **{defender_name}** loses **{10} Momentum Points!**\n"
+                    f"*(Recovery uses remaining: {MAX_RECOVERY_USES - (match.team_defender.recovery_uses if match.team_defender else 0)} / {MAX_RECOVERY_USES})*"
+                ),
+                inline=False,
+            )
+            gif_url = _misc_gif("hot_tag")
+        else:
+            embed.add_field(
+                name="🔄 Tag!",
+                value=f"**{attacker_name}** tags out to **{result.new_legal_player_name}**.",
+                inline=False,
+            )
+            gif_url = _misc_gif("normal_tag")
+        embed.set_image(url=gif_url)
+        embed.add_field(
+            name="▶️ Next Turn",
+            value=(
+                f"⚔️ Attacker: **{result.new_attacker_name}**\n"
+                f"🛡️ Defender: **{result.new_defender_name}**"
+            ),
+            inline=False,
+        )
+
+    # ── Normal move section ──────────────────────────────────
+    else:
+        rolls_text = (
+            f"{attacker_name} rolled **{result.attacker_input}** • "
+            f"{defender_name} rolled **{result.defender_input}** • "
+            f"Gap: **{result.gap}**"
+        )
+        if result.move_name == "Blocked":
+            embed.add_field(
+                name="🛡️ Blocked!",
+                value=f"{rolls_text}\n**{defender_name}** blocks the attack! No points awarded.",
+                inline=False,
+            )
+        else:
+            embed.add_field(
+                name=f"💥 {result.move_name}! (+{result.points_awarded} pts)",
+                value=(
+                    f"{rolls_text}\n"
+                    f"**{attacker_name}** lands a **{result.move_name}** for "
+                    f"**+{result.points_awarded} pts**!"
+                ),
+                inline=False,
+            )
+
+        gif_url = _move_gif(result.move_name)
+        embed.set_image(url=gif_url)
+
+        if result.auto_win:
+            embed.add_field(
+                name="🏁 REFEREE STOPPAGE!",
+                value=(
+                    f"**{attacker_name}** has reached **{result.attacker_score_after} pts**!\n"
+                    f"The referee stops the match — **{attacker_name}** wins by "
+                    f"**TOTAL DOMINATION**! 🏆"
+                ),
+                inline=False,
+            )
+            gif_url = _misc_gif("auto_win")
+            embed.set_image(url=gif_url)
+        elif result.roles_swapped:
+            can_pin_next = match.attacker.score >= match.attacker.pin_lock_threshold
+            pin_hint = (
+                f" *(can pin at {match.attacker.pin_lock_threshold} pts — type `0`)*"
+                if not can_pin_next and match.attacker.score >= MIN_PIN_SCORE
+                else " *(pin available — type `0`!)*"
+                if can_pin_next
+                else ""
+            )
+            embed.add_field(
+                name="▶️ Next Turn",
+                value=(
+                    f"⚔️ Attacker: **{result.new_attacker_name}**{pin_hint}\n"
+                    f"🛡️ Defender: **{result.new_defender_name}**"
+                ),
+                inline=False,
+            )
+
+    embed.set_footer(text=f"Slam Guru • Hand PvP • {mode.capitalize()} Match")
+    return embed
+
+
+def _build_final_embed(match: MatchState, winner_name: str, result_type: str) -> discord.Embed:
+    embed = discord.Embed(
+        title="🏆 MATCH OVER!",
+        color=COLOR_MATCH_OVER,
+        timestamp=datetime.now(timezone.utc),
+    )
+    result_label = {
+        "pin":      "by Pinfall",
+        "stoppage": "by Referee Stoppage (Total Domination)",
+        "forfeit":  "by Forfeit",
+        "timeout":  "by Timeout",
+    }.get(result_type, "")
+    embed.add_field(
+        name="🥇 Winner",
+        value=f"**{winner_name}** wins {result_label}!",
+        inline=False,
+    )
+    embed.add_field(
+        name="📊 Final Scores",
+        value=(
+            f"**{match.attacker.name}**: {match.attacker.score} pts\n"
+            f"**{match.defender.name}**: {match.defender.score} pts"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="📈 Match Stats",
+        value=f"Total Turns: **{match.total_turns}**",
+        inline=False,
+    )
+    gif_key = "pin_win" if result_type == "pin" else "auto_win"
+    gif_url = _misc_gif(gif_key)
+    if gif_url:
+        embed.set_image(url=gif_url)
+    embed.set_footer(text="Slam Guru • Hand PvP • GG!")
+    return embed
+
+
+async def _record_match_result(
+    match: MatchState,
+    winner_player: PlayerState,
+    loser_player: PlayerState,
+    result_type: str,
+    is_tag: bool,
+    hot_tags_by_winner: int,
+    winner_moves: dict[str, int] | None = None,
+    loser_moves: dict[str, int] | None = None,
+) -> None:
+    try:
+        match_doc = {
+            "match_id":    match.match_id,
+            "mode":        match.mode,
+            "channel_id":  match.channel_id,
+            "guild_id":    match.guild_id,
+            "winner_id":   str(winner_player.user_id),
+            "winner_name": winner_player.name,
+            "result_type": result_type,
+            "turns":       match.total_turns,
+            "timestamp":   datetime.now(timezone.utc),
+            "env":         "dev_mode" if not hand_flag.should_persist_to_db() else "production",
+            "players": [
+                {"user_id": str(winner_player.user_id), "name": winner_player.name, "score": winner_player.score},
+                {"user_id": str(loser_player.user_id),  "name": loser_player.name,  "score": loser_player.score},
+            ],
+        }
+
+        winner_inc: dict = {"hand_stats.matches": 1, "hand_stats.wins": 1}
+        if result_type == "pin":        winner_inc["hand_stats.pins"] = 1
+        elif result_type == "stoppage": winner_inc["hand_stats.stoppages"] = 1
+        elif result_type in ("forfeit", "timeout"): winner_inc["hand_stats.forfeits"] = 1
+        if is_tag:              winner_inc["hand_stats.tag_matches"] = 1
+        if hot_tags_by_winner:  winner_inc["hand_stats.hot_tags"] = hot_tags_by_winner
+        for move, count in (winner_moves or {}).items():
+            winner_inc[f"hand_stats.moves.{move.lower()}"] = count
+
+        loser_inc: dict = {"hand_stats.matches": 1, "hand_stats.losses": 1}
+        if is_tag: loser_inc["hand_stats.tag_matches"] = 1
+        for move, count in (loser_moves or {}).items():
+            loser_inc[f"hand_stats.moves.{move.lower()}"] = count
+
+        await hand_flag.record_stats(
+            winner_id=str(winner_player.user_id),
+            loser_id=str(loser_player.user_id),
+            winner_inc=winner_inc,
+            loser_inc=loser_inc,
+            match_doc=match_doc,
+        )
+
+    except Exception as e:
+        logger.error(f"[Hand] Failed to record match result: {e}", exc_info=True)
+
+
+class Hand(commands.Cog):
+    """Hand-Based PvP Wrestling Gameplay."""
+
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        # channel_id → MatchState (prevents duplicate matches in same channel)
+        self.active_matches: dict[int, MatchState] = {}
+
+    hand_group = app_commands.Group(
+        name="hand",
+        description="Hand-based PvP wrestling — pick numbers, deal moves, pin your opponent!",
+    )
+
+    @hand_group.command(name="create", description="Create a new Hand PvP match in this channel.")
+    @check_maintenance()
+    @app_commands.describe(
+        mode="Match type: singles (1v1) or tag (2v2)",
+        opponent="(Tag mode) Tag your co-captain / direct opponent.",
+        partner_a="(Tag mode) Your partner / Team Red's second player.",
+        partner_b="(Tag mode) Opponent's partner / Team Blue's second player.",
+    )
+    @app_commands.choices(mode=[
+        app_commands.Choice(name="Singles (1v1)", value="singles"),
+        app_commands.Choice(name="Tag Team (2v2)", value="tag"),
+    ])
+    async def hand_create(
+        self,
+        interaction: discord.Interaction,
+        mode: app_commands.Choice[str],
+        opponent: Optional[discord.User] = None,
+        partner_a: Optional[discord.User] = None,
+        partner_b: Optional[discord.User] = None,
+    ):
+        channel = interaction.channel
+        if not isinstance(channel, discord.TextChannel):
+            await interaction.response.send_message(
+                "This command can only be used in text channels.", ephemeral=True
+            )
+            return
+
+        # ── Feature flag access guard ────────────────────────
+        if not await hand_flag.is_user_allowed(interaction.user.id):
+            await interaction.response.send_message(
+                "🚧 **Hand Match is currently unavailable.**\n"
+                "This feature is under active development. "
+                "Please use other available commands in the meantime.",
+                ephemeral=True,
+            )
+            return
+
+        if channel.id in self.active_matches:
+            await interaction.response.send_message(
+                "There's already an active Hand Match in this channel! "
+                "Finish it before starting a new one.",
+                ephemeral=True,
+            )
+            return
+
+        mode_val = mode.value
+
+        # ── SINGLES ──────────────────────────────────────────
+        if mode_val == "singles":
+            await interaction.response.defer()
+            host = interaction.user
+            lobby_embed = _build_lobby_embed(host.display_name, host.display_avatar.url, mode_val)
+            view = JoinMatchView(host_id=host.id)
+            lobby_msg = await interaction.followup.send(embed=lobby_embed, view=view)
+
+            await view.wait()
+
+            if not view.joined or view.joiner_id is None:
+                lobby_embed.color = 0x95A5A6
+                lobby_embed.title = "🤼 HAND MATCH — Lobby Expired"
+                await interaction.edit_original_response(embed=lobby_embed, view=None)
+                return
+
+            player_a = PlayerState(user_id=host.id, name=host.display_name)
+            player_b = PlayerState(user_id=view.joiner_id, name=view.joiner_name)
+
+            await self._run_singles_match(
+                interaction=interaction,
+                channel=channel,
+                player_a=player_a,
+                player_b=player_b,
+            )
+
+        # ── TAG TEAM ─────────────────────────────────────────
+        else:
+            if opponent is None:
+                await interaction.response.send_message(
+                    "Tag mode requires you to mention an `opponent` (the other team's captain).",
+                    ephemeral=True,
+                )
+                return
+
+            if opponent.id == interaction.user.id:
+                await interaction.response.send_message(
+                    "You can't be your own opponent!", ephemeral=True
+                )
+                return
+
+            if opponent.bot:
+                await interaction.response.send_message(
+                    "You can't challenge a bot!", ephemeral=True
+                )
+                return
+
+            await interaction.response.defer()
+            captain_a = interaction.user
+            captain_b = opponent
+
+            # ── If both partners already supplied via slash params ──
+            if partner_a and partner_b:
+                # Quick validation
+                ids = {captain_a.id, captain_b.id, partner_a.id, partner_b.id}
+                if len(ids) != 4:
+                    await interaction.followup.send(
+                        "All 4 players must be different users.", ephemeral=True
+                    )
+                    return
+                p_a_name = partner_a.display_name
+                p_b_name = partner_b.display_name
+                pa_id = partner_a.id
+                pb_id = partner_b.id
+            else:
+                # ── Wait for partners to click buttons ──
+                lobby_embed = discord.Embed(
+                    title="🤼 TAG MATCH — Lobby Open!",
+                    description=(
+                        f"🔴 **Captain A (Red):** {captain_a.display_name}\n"
+                        f"🔵 **Captain B (Blue):** {captain_b.display_name}\n\n"
+                        f"Partners: click your team's button to join!\n"
+                        f"*(Captains cannot click their own team's button)*"
+                    ),
+                    color=COLOR_LOBBY,
+                )
+                tag_view = TagTeamLobbyView(
+                    captain_a_id=captain_a.id,
+                    captain_b_id=captain_b.id,
+                )
+                await interaction.followup.send(embed=lobby_embed, view=tag_view)
+                await tag_view.wait()
+
+                if tag_view.partner_a_id is None or tag_view.partner_b_id is None:
+                    await interaction.edit_original_response(
+                        content="Tag match lobby expired — not all partners joined.",
+                        view=None,
+                    )
+                    return
+
+                pa_id    = tag_view.partner_a_id
+                p_a_name = tag_view.partner_a_name
+                pb_id    = tag_view.partner_b_id
+                p_b_name = tag_view.partner_b_name
+
+            await self._run_tag_match(
+                interaction=interaction,
+                channel=channel,
+                captain_a_id=captain_a.id,
+                captain_a_name=captain_a.display_name,
+                captain_b_id=captain_b.id,
+                captain_b_name=captain_b.display_name,
+                partner_a_id=pa_id,
+                partner_a_name=p_a_name,
+                partner_b_id=pb_id,
+                partner_b_name=p_b_name,
+            )
+
+    @hand_group.command(name="join", description="Join an open Hand PvP lobby in this channel.")
+    async def hand_join(self, interaction: discord.Interaction):
+        await interaction.response.send_message(
+            "💡 Use the **⚔️ Join Match** button from the lobby embed to join a match! "
+            "If no lobby is open, ask someone to run `/hand create`.",
+            ephemeral=True,
+        )
+
+    async def _run_toss(
+        self,
+        channel: discord.TextChannel,
+        player_a: PlayerState,
+        player_b: PlayerState,
+    ) -> str:
+        """
+        DM both players asking for a 1-5 pick.
+        Returns 'a' or 'b' — the attacker for the first turn.
+        Re-runs automatically on tie.
+        """
+        toss_embed = discord.Embed(
+            title="🎲 TOSS TIME!",
+            description=(
+                "Both players have been DM'd — pick a number **1-5**.\n"
+                "Whoever is **closest** to the bot's secret roll goes first!"
+            ),
+            color=COLOR_TOSS,
+        )
+        gif_url = _misc_gif("toss")
+        if gif_url:
+            toss_embed.set_image(url=gif_url)
+        await channel.send(embed=toss_embed)
+
+        round_num = 0
+        while True:
+            round_num += 1
+            prompt_a = (
+                f"🎲 **Toss Time!** (Round {round_num})\n"
+                f"Pick a number **1-5** — whoever is closest to my secret roll attacks first!\n"
+                f"*(Reply with just the number)*"
+            )
+            prompt_b = prompt_a
+
+            pick_a_task = asyncio.create_task(
+                _dm_number(self.bot, player_a.user_id, prompt_a, set(range(1, 6)), TOSS_TIMEOUT)
+            )
+            pick_b_task = asyncio.create_task(
+                _dm_number(self.bot, player_b.user_id, prompt_b, set(range(1, 6)), TOSS_TIMEOUT)
+            )
+            pick_a, pick_b = await asyncio.gather(pick_a_task, pick_b_task)
+
+            # Handle timeouts
+            if pick_a is None and pick_b is None:
+                await channel.send(
+                    f"⌛ Both players failed to respond to the toss. **{player_a.name}** attacks first by default."
+                )
+                return "a"
+            if pick_a is None:
+                await channel.send(
+                    f"⌛ **{player_a.name}** didn't respond to the toss — **{player_b.name}** attacks first!"
+                )
+                return "b"
+            if pick_b is None:
+                await channel.send(
+                    f"⌛ **{player_b.name}** didn't respond to the toss — **{player_a.name}** attacks first!"
+                )
+                return "a"
+
+            bot_roll = random.randint(1, 5)
+            result = resolve_toss(pick_a, pick_b)
+
+            if result == "tie":
+                tie_embed = discord.Embed(
+                    title="🔁 Toss Tied!",
+                    description=(
+                        f"Both players picked equally close numbers "
+                        f"(Bot rolled **{bot_roll}**)!\n"
+                        f"Re-tossing..."
+                    ),
+                    color=COLOR_TOSS,
+                )
+                await channel.send(embed=tie_embed)
+                continue
+
+            winner_name = player_a.name if result == "a" else player_b.name
+            toss_result_embed = discord.Embed(
+                title="🎉 Toss Result!",
+                description=(
+                    f"Bot rolled **{bot_roll}**!\n"
+                    f"**{player_a.name}** picked `{pick_a}` • "
+                    f"**{player_b.name}** picked `{pick_b}`\n\n"
+                    f"🥊 **{winner_name}** wins the toss and attacks first!"
+                ),
+                color=COLOR_TOSS,
+            )
+            gif_url = _misc_gif("toss")
+            if gif_url:
+                toss_result_embed.set_image(url=gif_url)
+            await channel.send(embed=toss_result_embed)
+            return result
+
+    async def _run_singles_match(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel,
+        player_a: PlayerState,
+        player_b: PlayerState,
+    ) -> None:
+
+        # ── Toss ─────────────────────────────────────────────
+        toss_winner = await self._run_toss(channel, player_a, player_b)
+
+        if toss_winner == "a":
+            attacker, defender = player_a, player_b
+        else:
+            attacker, defender = player_b, player_a
+
+        # ── Build MatchState ──────────────────────────────────
+        match = MatchState(
+            mode="singles",
+            match_id=str(uuid.uuid4()),
+            channel_id=channel.id,
+            guild_id=channel.guild.id,
+            attacker=attacker,
+            defender=defender,
+        )
+        self.active_matches[channel.id] = match
+
+        try:
+            await self._turn_loop(channel, match, "singles")
+        finally:
+            self.active_matches.pop(channel.id, None)
+
+    async def _run_tag_match(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel,
+        captain_a_id: int,
+        captain_a_name: str,
+        captain_b_id: int,
+        captain_b_name: str,
+        partner_a_id: int,
+        partner_a_name: str,
+        partner_b_id: int,
+        partner_b_name: str,
+    ) -> None:
+
+        captain_a  = PlayerState(user_id=captain_a_id,  name=captain_a_name)
+        captain_b  = PlayerState(user_id=captain_b_id,  name=captain_b_name)
+        partner_a  = PlayerState(user_id=partner_a_id,  name=partner_a_name)
+        partner_b  = PlayerState(user_id=partner_b_id,  name=partner_b_name)
+
+        team_a = TeamState(captain=captain_a, partner=partner_a)
+        team_b = TeamState(captain=captain_b, partner=partner_b)
+
+        # Announce teams
+        teams_embed = discord.Embed(
+            title="🤼 TAG MATCH — Teams Set!",
+            description=(
+                f"🔴 **Team Red**\n"
+                f"Captain: **{captain_a_name}** │ Partner: **{partner_a_name}**\n\n"
+                f"🔵 **Team Blue**\n"
+                f"Captain: **{captain_b_name}** │ Partner: **{partner_b_name}**\n\n"
+                f"*Captains start as Legal Men. Tags available via input `7` while attacking.*"
+            ),
+            color=COLOR_LOBBY,
+        )
+        await channel.send(embed=teams_embed)
+
+        # ── Toss between captains ─────────────────────────────
+        toss_winner = await self._run_toss(channel, captain_a, captain_b)
+
+        if toss_winner == "a":
+            match = MatchState(
+                mode="tag",
+                match_id=str(uuid.uuid4()),
+                channel_id=channel.id,
+                guild_id=channel.guild.id,
+                attacker=team_a.active_player,
+                defender=team_b.active_player,
+                team_attacker=team_a,
+                team_defender=team_b,
+            )
+        else:
+            match = MatchState(
+                mode="tag",
+                match_id=str(uuid.uuid4()),
+                channel_id=channel.id,
+                guild_id=channel.guild.id,
+                attacker=team_b.active_player,
+                defender=team_a.active_player,
+                team_attacker=team_b,
+                team_defender=team_a,
+            )
+
+        self.active_matches[channel.id] = match
+
+        try:
+            await self._turn_loop(channel, match, "tag")
+        finally:
+            self.active_matches.pop(channel.id, None)
+
+    async def _turn_loop(
+        self,
+        channel: discord.TextChannel,
+        match: MatchState,
+        mode: str,
+    ) -> None:
+        """
+        Core game loop — alternates DM requests until match ends.
+        """
+
+        hot_tags_counter: dict[int, int] = {}
+        move_counter: dict[int, dict[str, int]] = {}
+
+        def _inc_move(uid: int, move: str) -> None:
+            move_counter.setdefault(uid, {})
+            move_counter[uid][move] = move_counter[uid].get(move, 0) + 1
+
+        while not match.finished:
+            attacker = match.attacker
+            defender = match.defender
+
+            # ── Build prompts ─────────────────────────────────
+            can_pin_this_turn = can_pin(attacker)
+            pin_hint = " or `0` to **Pin**" if can_pin_this_turn else ""
+            tag_hint = " or `7` to **Tag Out**" if mode == "tag" else ""
+
+            attacker_score_info = (
+                f"Your Score: **{attacker.score}** | Opponent: **{defender.score}**\n"
+                f"{build_score_bar(attacker.score)} {attacker.score}/{AUTO_WIN_SCORE}"
+            )
+            if not can_pin_this_turn and attacker.score >= 20:
+                attacker_score_info += (
+                    f"\n*(Pin available at **{attacker.pin_lock_threshold} pts**)*"
+                )
+
+            attacker_prompt = (
+                f"⚔️ **YOUR TURN — ATTACK!**\n"
+                f"{attacker_score_info}\n\n"
+                f"Pick a number **1-6**{pin_hint}{tag_hint}\n"
+                f"*(You have {TURN_TIMEOUT}s to reply)*"
+            )
+            defender_prompt = (
+                f"🛡️ **DEFEND YOURSELF!**\n"
+                f"Your Score: **{defender.score}** | Opponent: **{attacker.score}**\n\n"
+                f"Pick a number **1-6**\n"
+                f"*(You have {TURN_TIMEOUT}s to reply)*"
+            )
+
+            # ── Determine valid attacker inputs ───────────────
+            valid_atk: set[int] = set(range(0, 7)) if can_pin_this_turn else set(range(1, 7))
+            if mode == "tag":
+                valid_atk.add(7)
+
+            # ── DM both players simultaneously ───────────────
+            atk_task = asyncio.create_task(
+                _dm_number(self.bot, attacker.user_id, attacker_prompt, valid_atk, TURN_TIMEOUT)
+            )
+            def_task = asyncio.create_task(
+                _dm_number(self.bot, defender.user_id, defender_prompt, set(range(1, 7)), TURN_TIMEOUT)
+            )
+            atk_input, def_input = await asyncio.gather(atk_task, def_task)
+
+            # ── Timeout / forfeit handling ────────────────────
+            if atk_input is None and def_input is None:
+                # Both timed out — attacker forfeits
+                await channel.send(
+                    f"⌛ **{attacker.name}** didn't respond! Match forfeited."
+                )
+                match.finished = True
+                match.winner_id = defender.user_id
+                match.winner_name = defender.name
+                match.result_type = "timeout"
+                final_embed = _build_final_embed(match, defender.name, "timeout")
+                gif_url = _misc_gif("timeout_forfeit")
+                if gif_url:
+                    final_embed.set_image(url=gif_url)
+                await channel.send(embed=final_embed)
+                await _record_match_result(
+                    match, defender, attacker, "timeout",
+                    mode == "tag", hot_tags_counter.get(defender.user_id, 0)
+                )
+                return
+
+            if atk_input is None:
+                await channel.send(
+                    f"⌛ **{attacker.name}** didn't respond! "
+                    f"**{defender.name}** wins by forfeit!"
+                )
+                match.finished = True
+                match.winner_id = defender.user_id
+                match.winner_name = defender.name
+                match.result_type = "forfeit"
+                final_embed = _build_final_embed(match, defender.name, "forfeit")
+                gif_url = _misc_gif("timeout_forfeit")
+                if gif_url:
+                    final_embed.set_image(url=gif_url)
+                await channel.send(embed=final_embed)
+                await _record_match_result(
+                    match, defender, attacker, "forfeit",
+                    mode == "tag", hot_tags_counter.get(defender.user_id, 0)
+                )
+                return
+
+            if def_input is None:
+                # Defender didn't respond — auto-assign a random number
+                def_input = random.randint(1, 6)
+                try:
+                    duser = self.bot.get_user(defender.user_id) or await self.bot.fetch_user(defender.user_id)
+                    await duser.send(
+                        f"⌛ You didn't respond in time! "
+                        f"The bot auto-picked **{def_input}** for you."
+                    )
+                except Exception:
+                    pass
+
+            # Capture UIDs and names before engine mutates match state
+            atk_uid_before  = attacker.user_id
+            def_uid_before  = defender.user_id
+            atk_name_before = attacker.name
+            def_name_before = defender.name
+
+            result = process_turn(match, atk_input, def_input)
+
+            if result.hot_tag:
+                hot_tags_counter[atk_uid_before] = hot_tags_counter.get(atk_uid_before, 0) + 1
+
+            # Track per-player move stats
+            if not result.pin_attempted and not result.tag_happened:
+                if result.move_name == "Blocked":
+                    _inc_move(def_uid_before, "Blocked")
+                elif result.move_name:
+                    _inc_move(atk_uid_before, result.move_name)
+
+            # ── Post turn embed ───────────────────────────────
+            turn_embed = _build_turn_embed(
+                result=result,
+                match=match,
+                turn_number=match.turn_number,
+                attacker_name=atk_name_before,
+                defender_name=def_name_before,
+                mode=mode,
+            )
+            await channel.send(embed=turn_embed)
+            await asyncio.sleep(1.5)  # Brief pause between turns for readability
+
+            # ── Match over? ───────────────────────────────────
+            if match.finished:
+                winner_player = match.attacker if match.winner_id == match.attacker.user_id else match.defender
+                loser_player  = match.defender if match.winner_id == match.attacker.user_id else match.attacker
+
+                winner_moves = move_counter.get(winner_player.user_id, {})
+                loser_moves  = move_counter.get(loser_player.user_id, {})
+
+                final_embed = _build_final_embed(match, match.winner_name or "Unknown", match.result_type or "unknown")
+                await channel.send(embed=final_embed)
+
+                def _raw_line(p: PlayerState, mv: dict, is_winner: bool) -> str:
+                    vals = ", ".join(str(v) for v in [
+                        1,
+                        1 if is_winner else 0,
+                        0 if is_winner else 1,
+                        mv.get("Blocked",  0),
+                        mv.get("Punch",    0),
+                        mv.get("Kick",     0),
+                        mv.get("Grapple",  0),
+                        mv.get("RKO",      0),
+                        mv.get("Finisher", 0),
+                    ])
+                    return f"{p.user_id}, {vals}"
+
+                await channel.send(
+                    "**Raw Match Statistics**\n"
+                    "```\n"
+                    f"{_raw_line(winner_player, winner_moves, True)}\n"
+                    f"{_raw_line(loser_player,  loser_moves,  False)}\n"
+                    "```"
+                )
+
+                await _record_match_result(
+                    match,
+                    winner_player,
+                    loser_player,
+                    match.result_type or "unknown",
+                    mode == "tag",
+                    hot_tags_counter.get(winner_player.user_id, 0),
+                    winner_moves=winner_moves,
+                    loser_moves=loser_moves,
+                )
+                return
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(Hand(bot))
+    logger.info("Hand cog loaded successfully")

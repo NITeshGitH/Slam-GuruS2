@@ -13,6 +13,7 @@ from typing import Optional
 from cogs.ring import get_league_info
 from utilss.activity import get_title, get_next_title
 from datetime import datetime
+from views.hand_views import HandStatsView
 
 logger = logging.getLogger(__name__)
 COMMAND_COOLDOWN = 3
@@ -111,49 +112,65 @@ class Profile(commands.Cog):
                 form_str = "No matches yet"
 
             embed = discord.Embed(
-                title=f"`Team Information: {target_user.display_name}`",
-                color=discord.Color.gold()
+                description=(
+                    f"**{current_title['name']}**"
+                    + (
+                        f" — *{next_title['ring_wins'] - ring_wins} wins to {next_title['name']}*"
+                        if next_title else ""
+                    )
+                ),
+                color=discord.Color.gold(),
+            )
+            embed.set_author(
+                name=f"{target_user.display_name}'s Slam Guru Profile",
+                icon_url=target_user.display_avatar.url,
             )
             embed.set_thumbnail(url=target_user.display_avatar.url)
 
-            # Title display
-            title_line = f"{current_title['name']}"
-            if next_title:
-                wins_needed = next_title['ring_wins'] - ring_wins
-                title_line += f" — {wins_needed} wins to {next_title['name']}"
-            embed.add_field(name="🏅 Title", value=title_line, inline=False)
-            
-            team_stats = (f"OVR: {team_ovr}\n"
-                          f"Team Value: {team_value:,} <:wcoin:1345744175068352543>\n"
-                          f"Global Rank: #{global_ranking}")
-            embed.add_field(name="⚔️ Team Stats", value=team_stats, inline=False)
+            # ── Row 1: Identity ──────────────────────────────────────────────
+            embed.add_field(name="🌍 Global Rank",  value=f"**#{global_ranking}**",           inline=True)
+            embed.add_field(name="💰 Purse",         value=f"**{balance:,}** <:wcoin:1345744175068352543>", inline=True)
+            embed.add_field(name="🔥 Win Streak",    value=f"**{win_streak}**",                inline=True)
 
-            economy_stats = (f"Purse: {balance:,} <:wcoin:1345744175068352543>\n"
-                             f"Win Streak: {win_streak}")
-            embed.add_field(name="💰 Economy", value=economy_stats, inline=False)
+            # ── Row 2: Team ──────────────────────────────────────────────────
+            embed.add_field(name="⚔️ Team OVR",     value=f"**{team_ovr}**",                  inline=True)
+            embed.add_field(name="💎 Team Value",    value=f"**{team_value:,}** <:wcoin:1345744175068352543>", inline=True)
+            embed.add_field(name="\u200b",           value="\u200b",                           inline=True)
 
-            # Ring Match section — league + stats + form
-            ring_stats = (f"Trophies: {trophies} 🏆 │ League: {league_info['name']}\n"
-                          f"Matches: {ring_matches} │ W: {ring_wins} │ L: {ring_losses} │ WR: {ring_wr}%\n"
-                          f"Recent Form: {form_str}")
-            embed.add_field(name="🥊 Ring Match", value=ring_stats, inline=False)
+            # ── Row 3: Ring ──────────────────────────────────────────────────
+            embed.add_field(
+                name="🥊 Ring Match",
+                value=f"W **{ring_wins}** · L **{ring_losses}** · WR **{ring_wr}%**",
+                inline=True,
+            )
+            embed.add_field(
+                name="🏆 League",
+                value=f"{league_info['name']} · **{trophies}** 🏆",
+                inline=True,
+            )
+            embed.add_field(name="📈 Recent Form",  value=form_str or "No matches yet",        inline=True)
 
-            atlas_stats = f"Games: {atlas_games} │ Wins: {atlas_wins} │ WR: {atlas_wr}%"
-            embed.add_field(name="🌐 Atlas", value=atlas_stats, inline=False)
+            # ── Row 4: Activities ────────────────────────────────────────────
+            embed.add_field(
+                name="🌐 Atlas",
+                value=f"G **{atlas_games}** · W **{atlas_wins}** · WR **{atlas_wr}%**",
+                inline=True,
+            )
+            embed.add_field(
+                name="🧠 Trivia",
+                value=f"**{trivia_correct}** / **{trivia_total}** correct · **{trivia_acc}%**",
+                inline=True,
+            )
+            embed.add_field(name="\u200b", value="\u200b", inline=True)
 
-            trivia_stats = f"Correct: {trivia_correct} │ Total: {trivia_total} │ Accuracy: {trivia_acc}%"
-            embed.add_field(name="🧠 Trivia", value=trivia_stats, inline=False)
-
-            # Add creation date to footer if available
             creation_date = user_data.get("created_at") if isinstance(user_data, dict) else None
-            footer_text = f"Owner: {target_user.display_name}"
-            if creation_date:
-                # Ensure it's a datetime object before formatting
-                if isinstance(creation_date, datetime):
-                    footer_text += f" • Joined: {creation_date.strftime('%b %d, %Y')}"
+            footer_text = f"Slam Guru • {target_user.display_name}"
+            if creation_date and isinstance(creation_date, datetime):
+                footer_text += f" · Joined {creation_date.strftime('%b %d, %Y')}"
             embed.set_footer(text=footer_text, icon_url=target_user.display_avatar.url)
 
-            await interaction.followup.send(embed=embed)
+            hand_view = HandStatsView(target_user=target_user)
+            await interaction.followup.send(embed=embed, view=hand_view)
             logger.info(f"Profile displayed for {target_user_id} by {user_id}")
 
         except Exception as e:
