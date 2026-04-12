@@ -36,8 +36,11 @@ from hand_engine import (
     process_turn,
     resolve_toss,
     can_pin,
+    get_pin_ranges,
+    finalize_pin_success,
+    finalize_pin_failure,
 )
-from views.hand_views import JoinMatchView, TagTeamLobbyView
+from views.hand_views import ChallengeAcceptView, JoinMatchView, TagTeamLobbyView
 from hand_flag import hand_flag
 from utilss.hand_config_manager import hand_config_mgr
 
@@ -189,39 +192,6 @@ def _build_turn_embed(
                 ),
                 inline=False,
             )
-        else:
-            embed.add_field(
-                name="📌 Pin Attempt!",
-                value=(
-                    f"**{attacker_name}** goes for the cover!\n"
-                    f"Kick-out roll: **{result.kickout_roll}** "
-                    f"(defender needed ≤ {result.kickout_ceiling} to survive)"
-                ),
-                inline=False,
-            )
-            gif_url = _misc_gif("pin_attempt")
-            embed.set_image(url=gif_url)
-
-            if result.pin_success:
-                embed.add_field(
-                    name="🔔 1 — 2 — 3! IT'S OVER!",
-                    value=f"**{attacker_name}** wins by **PIN**! 🏆",
-                    inline=False,
-                )
-                gif_url = _misc_gif("pin_win")
-                embed.set_image(url=gif_url)
-            else:
-                embed.add_field(
-                    name="💥 Kickout!",
-                    value=(
-                        f"**{defender_name}** kicks out at {result.kickout_roll}!\n"
-                        f"📌 New pin lock: **{attacker_name}** must reach "
-                        f"**{match.attacker.pin_lock_threshold} pts** for the next attempt."
-                    ),
-                    inline=False,
-                )
-                gif_url = _misc_gif("kickout")
-                embed.set_image(url=gif_url)
 
     # ── Tag section ──────────────────────────────────────────
     elif result.tag_happened:
@@ -473,6 +443,42 @@ class Hand(commands.Cog):
                 return
 
             await interaction.response.defer()
+
+            challenge_embed = discord.Embed(
+                title="🤼 HAND MATCH — Challenge!",
+                description=(
+                    f"**{host.display_name}** has challenged **{opponent.display_name}** "
+                    f"to a **Singles** Hand Match!\n\n"
+                    f"**Rules:**\n"
+                    f"> Each turn: both players DM a number **1–6**\n"
+                    f"> Gap between numbers determines the move & points\n"
+                    f"> First to **{AUTO_WIN_SCORE} pts** wins by Referee Stoppage\n"
+                    f"> Or attempt a **Pin** (input `0`) at **{MIN_PIN_SCORE}+ pts**\n\n"
+                    f"{opponent.mention}, do you accept?"
+                ),
+                color=COLOR_LOBBY,
+            )
+            challenge_embed.set_thumbnail(url=host.display_avatar.url)
+            challenge_embed.set_footer(text="Slam Guru • Hand PvP • 60s to respond")
+
+            challenge_view = ChallengeAcceptView(
+                challenger_id=host.id, opponent_id=opponent.id
+            )
+            await interaction.followup.send(embed=challenge_embed, view=challenge_view)
+            await challenge_view.wait()
+
+            if challenge_view.accepted is None:
+                challenge_embed.title = "🤼 HAND MATCH — Challenge Expired"
+                challenge_embed.color = 0x95A5A6
+                await interaction.edit_original_response(embed=challenge_embed, view=None)
+                return
+
+            if not challenge_view.accepted:
+                challenge_embed.title = "🤼 HAND MATCH — Challenge Declined"
+                challenge_embed.color = 0xE74C3C
+                await interaction.edit_original_response(embed=challenge_embed, view=None)
+                return
+
             player_a = PlayerState(user_id=host.id, name=host.display_name)
             player_b = PlayerState(user_id=opponent.id, name=opponent.display_name)
 
@@ -712,6 +718,9 @@ class Hand(commands.Cog):
         else:
             attacker, defender = player_b, player_a
 
+        attacker.pin_lock_threshold = MIN_PIN_SCORE
+        defender.pin_lock_threshold = MIN_PIN_SCORE
+
         # ── Build MatchState ──────────────────────────────────
         match = MatchState(
             mode="singles",
@@ -742,10 +751,10 @@ class Hand(commands.Cog):
         partner_b_name: str,
     ) -> None:
 
-        captain_a  = PlayerState(user_id=captain_a_id,  name=captain_a_name)
-        captain_b  = PlayerState(user_id=captain_b_id,  name=captain_b_name)
-        partner_a  = PlayerState(user_id=partner_a_id,  name=partner_a_name)
-        partner_b  = PlayerState(user_id=partner_b_id,  name=partner_b_name)
+        captain_a  = PlayerState(user_id=captain_a_id,  name=captain_a_name,  pin_lock_threshold=MIN_PIN_SCORE)
+        captain_b  = PlayerState(user_id=captain_b_id,  name=captain_b_name,  pin_lock_threshold=MIN_PIN_SCORE)
+        partner_a  = PlayerState(user_id=partner_a_id,  name=partner_a_name,  pin_lock_threshold=MIN_PIN_SCORE)
+        partner_b  = PlayerState(user_id=partner_b_id,  name=partner_b_name,  pin_lock_threshold=MIN_PIN_SCORE)
 
         team_a = TeamState(captain=captain_a, partner=partner_a)
         team_b = TeamState(captain=captain_b, partner=partner_b)
@@ -797,6 +806,130 @@ class Hand(commands.Cog):
         finally:
             self.active_matches.pop(channel.id, None)
 
+    async def _run_pin_sequence(
+        self,
+        channel: discord.TextChannel,
+        match: MatchState,
+        attacker_name: str,
+        defender_name: str,
+        mode: str,
+    ) -> bool:
+        """
+        Interactive 3-count pin sequence.
+        Both players DM numbers each count — same number = defender escapes.
+        Mutates match state via finalize helpers.
+        Returns True if pin succeeds (3-count), False if defender kicks out.
+        """
+        attacker = match.attacker
+        defender = match.defender
+        atk_max, def_max = get_pin_ranges(attacker.score)
+
+        ann_embed = discord.Embed(
+            title="📌 PIN ATTEMPT!",
+            description=(
+                f"**{attacker_name}** goes for the cover on **{defender_name}**!\n\n"
+                f"Both players pick: `1-{atk_max}`\n"
+                f"*Defender must match the attacker's number to escape!*"
+            ),
+            color=COLOR_TOSS,
+        )
+        gif = _misc_gif("pin_attempt")
+        if gif:
+            ann_embed.set_image(url=gif)
+        ann_embed.set_footer(text=f"Slam Guru • Hand PvP • {mode.capitalize()} Match")
+        await channel.send(embed=ann_embed)
+        await asyncio.sleep(1.5)
+
+        for count in range(1, 4):
+            atk_prompt = (
+                f"📌 **PIN COUNT {count}!** Pick a number **1-{atk_max}**\n"
+                f"*(You have {TURN_TIMEOUT}s to reply)*"
+            )
+            def_prompt = (
+                f"🛡️ **ESCAPE COUNT {count}!** Match the attacker's number to kick out!\n"
+                f"Pick a number **1-{def_max}**\n"
+                f"*(You have {TURN_TIMEOUT}s to reply)*"
+            )
+
+            atk_task = asyncio.create_task(
+                _dm_number(self.bot, attacker.user_id, atk_prompt, set(range(1, atk_max + 1)), TURN_TIMEOUT)
+            )
+            def_task = asyncio.create_task(
+                _dm_number(self.bot, defender.user_id, def_prompt, set(range(1, def_max + 1)), TURN_TIMEOUT)
+            )
+            atk_pick, def_pick = await asyncio.gather(atk_task, def_task)
+
+            if atk_pick is None:
+                atk_pick = random.randint(1, atk_max)
+            if def_pick is None:
+                def_pick = random.randint(1, def_max)
+
+            escaped = atk_pick == def_pick
+
+            if escaped:
+                finalize_pin_failure(match)
+
+                kickout_embed = discord.Embed(
+                    title=f"💥 KICKOUT AT COUNT {count}!",
+                    description=(
+                        f"**{attacker_name}**: `{atk_pick}` vs **{defender_name}**: `{def_pick}`\n\n"
+                        f"**{defender_name}** matches the number and kicks out! 💪"
+                    ),
+                    color=COLOR_DEFENDER_AHEAD,
+                )
+                kickout_embed.add_field(
+                    name="📌 Pin Failed",
+                    value=f"**{attacker_name}** needs **{match.defender.pin_lock_threshold} pts** to attempt another pin.",
+                    inline=False,
+                )
+                kickout_embed.add_field(
+                    name="▶️ Next Turn",
+                    value=(
+                        f"⚔️ Attacker: **{match.attacker.name}**\n"
+                        f"🛡️ Defender: **{match.defender.name}**"
+                    ),
+                    inline=False,
+                )
+                gif = _misc_gif("kickout")
+                if gif:
+                    kickout_embed.set_image(url=gif)
+                kickout_embed.set_footer(text=f"Slam Guru • Hand PvP • {mode.capitalize()} Match")
+                await channel.send(embed=kickout_embed)
+                return False
+
+            if count < 3:
+                count_label = "Can they survive?!" if count == 1 else "This could be it!!"
+                count_embed = discord.Embed(
+                    title=f"📌 PIN COUNT: {count}{'!' * count}",
+                    description=(
+                        f"**{attacker_name}**: `{atk_pick}` vs **{defender_name}**: `{def_pick}`\n\n"
+                        f"{'📌 ' * count} *{count_label}*"
+                    ),
+                    color=COLOR_ATTACKER_AHEAD,
+                )
+                count_embed.set_footer(text=f"Slam Guru • Hand PvP • {mode.capitalize()} Match")
+                await channel.send(embed=count_embed)
+                await asyncio.sleep(2.0)
+            else:
+                finalize_pin_success(match)
+
+                win_embed = discord.Embed(
+                    title="📌 1... 2... 3!!! IT'S OVER!",
+                    description=(
+                        f"**{attacker_name}**: `{atk_pick}` vs **{defender_name}**: `{def_pick}`\n\n"
+                        f"**{attacker_name}** WINS BY **PINFALL**! 🏆"
+                    ),
+                    color=COLOR_MATCH_OVER,
+                )
+                gif = _misc_gif("pin_win")
+                if gif:
+                    win_embed.set_image(url=gif)
+                win_embed.set_footer(text=f"Slam Guru • Hand PvP • {mode.capitalize()} Match")
+                await channel.send(embed=win_embed)
+                return True
+
+        return True
+
     async def _turn_loop(
         self,
         channel: discord.TextChannel,
@@ -821,7 +954,6 @@ class Hand(commands.Cog):
             cfg = await hand_config_mgr.get_config()
             engine_config = {
                 "gap_table": {int(k): (v["name"], v["points"]) for k, v in cfg.get("gap_table", {}).items()},
-                "pin_thresholds": {int(k): int(v) for k, v in cfg.get("pin_thresholds", {}).items()},
                 "min_pin_score": cfg.get("min_pin_score", 30),
                 "auto_win_score": cfg.get("auto_win_score", 80),
                 "max_recovery_uses": cfg.get("max_recovery_uses", 2),
@@ -930,27 +1062,36 @@ class Hand(commands.Cog):
 
             result = process_turn(match, atk_input, def_input, engine_config)
 
-            if result.hot_tag:
-                hot_tags_counter[atk_uid_before] = hot_tags_counter.get(atk_uid_before, 0) + 1
+            # ── Interactive pin sequence ─────────────────────────
+            if result.pin_attempted and not result.pin_invalid:
+                pin_success = await self._run_pin_sequence(
+                    channel, match, atk_name_before, def_name_before, mode,
+                )
+                if not pin_success:
+                    await asyncio.sleep(1.5)
+                    continue
+                # Pin succeeded — match.finished is True, fall through
+            else:
+                if result.hot_tag:
+                    hot_tags_counter[atk_uid_before] = hot_tags_counter.get(atk_uid_before, 0) + 1
 
-            # Track per-player move stats
-            if not result.pin_attempted and not result.tag_happened:
-                if result.move_name == "Blocked":
-                    _inc_move(def_uid_before, "Blocked")
-                elif result.move_name:
-                    _inc_move(atk_uid_before, result.move_name)
+                if not result.pin_attempted and not result.tag_happened:
+                    if result.move_name == "Blocked":
+                        _inc_move(def_uid_before, "Blocked")
+                    elif result.move_name:
+                        _inc_move(atk_uid_before, result.move_name)
 
-            # ── Post turn embed ───────────────────────────────
-            turn_embed = _build_turn_embed(
-                result=result,
-                match=match,
-                turn_number=match.turn_number,
-                attacker_name=atk_name_before,
-                defender_name=def_name_before,
-                mode=mode,
-            )
-            await channel.send(embed=turn_embed)
-            await asyncio.sleep(1.5)  # Brief pause between turns for readability
+                # ── Post turn embed ───────────────────────────────
+                turn_embed = _build_turn_embed(
+                    result=result,
+                    match=match,
+                    turn_number=match.turn_number,
+                    attacker_name=atk_name_before,
+                    defender_name=def_name_before,
+                    mode=mode,
+                )
+                await channel.send(embed=turn_embed)
+                await asyncio.sleep(1.5)
 
             # ── Match over? ───────────────────────────────────
             if match.finished:

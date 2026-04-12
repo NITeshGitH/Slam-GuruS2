@@ -13,7 +13,7 @@ class PlayerState:
     user_id: int
     name: str
     score: int = 0
-    pin_lock_threshold: int = 0   # set to min_pin_score at match start
+    pin_lock_threshold: int = 30  # must reach this score before first pin attempt
 
 
 @dataclass
@@ -91,12 +91,25 @@ def can_pin(player: PlayerState) -> bool:
     return player.score >= player.pin_lock_threshold
 
 
-def get_pin_kickout_ceiling(score: int, pin_thresholds: dict[int, int]) -> int:
-    ceiling = 0
-    for threshold, value in sorted(pin_thresholds.items()):
-        if score >= threshold:
-            ceiling = value
-    return ceiling
+def get_pin_ranges(score: int) -> tuple[int, int]:
+    """Return (attacker_max, defender_max) for interactive pin based on score tier."""
+    pin_max = max(3, score // 10)
+    return pin_max, pin_max
+
+
+def finalize_pin_success(match: MatchState) -> None:
+    match.finished = True
+    match.winner_id = match.attacker.user_id
+    match.winner_name = match.attacker.name
+    match.result_type = "pin"
+
+
+def finalize_pin_failure(match: MatchState) -> None:
+    attacker = match.attacker
+    attacker.pin_lock_threshold = get_score_tier(attacker.score) + 10
+    match.attacker, match.defender = match.defender, match.attacker
+    if match.team_attacker and match.team_defender:
+        match.team_attacker, match.team_defender = match.team_defender, match.team_attacker
 
 
 def get_score_tier(score: int) -> int:
@@ -128,14 +141,12 @@ def process_turn(
 
     config must contain (at minimum):
         gap_table          dict[int, tuple[str, int]]
-        pin_thresholds     dict[int, int]
         min_pin_score      int
         auto_win_score     int
         max_recovery_uses  int
         recovery_debuff    int
     """
     gap_table: dict[int, tuple[str, int]]  = config["gap_table"]
-    pin_thresholds: dict[int, int]         = config["pin_thresholds"]
     min_pin_score: int                     = config["min_pin_score"]
     auto_win_score: int                    = config["auto_win_score"]
     max_recovery_uses: int                 = config["max_recovery_uses"]
@@ -190,42 +201,15 @@ def process_turn(
         result.new_defender_name     = match.defender.name
         return result
 
-    # ── PIN ATTEMPT (0) ───────────────────────────────────────────────────────
+    # ── PIN ATTEMPT (0) — validation only; interactive resolution in cog ──────
     if attacker_input == 0:
         result.pin_attempted = True
-
         if not can_pin(attacker):
-            result.pin_invalid          = True
-            result.attacker_score_after = attacker.score
-            result.defender_score_after = defender.score
-            result.new_attacker_name    = attacker.name
-            result.new_defender_name    = defender.name
-            return result
-
-        ceiling      = get_pin_kickout_ceiling(attacker.score, pin_thresholds)
-        roll         = random.randint(1, 6)
-        result.kickout_roll    = roll
-        result.kickout_ceiling = ceiling
-
-        if roll <= ceiling:
-            attacker.pin_lock_threshold = get_score_tier(attacker.score) + 10
-            result.pin_success = False
-            match.attacker, match.defender = match.defender, match.attacker
-            if match.team_attacker and match.team_defender:
-                match.team_attacker, match.team_defender = match.team_defender, match.team_attacker
-            result.roles_swapped = True
-        else:
-            result.pin_success     = True
-            result.match_over      = True
-            match.finished         = True
-            match.winner_id        = attacker.user_id
-            match.winner_name      = attacker.name
-            match.result_type      = "pin"
-
-        result.attacker_score_after = match.attacker.score
-        result.defender_score_after = match.defender.score
-        result.new_attacker_name    = match.attacker.name
-        result.new_defender_name    = match.defender.name
+            result.pin_invalid = True
+        result.attacker_score_after = attacker.score
+        result.defender_score_after = defender.score
+        result.new_attacker_name    = attacker.name
+        result.new_defender_name    = defender.name
         return result
 
     # ── NORMAL MOVE (1-6) ─────────────────────────────────────────────────────

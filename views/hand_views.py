@@ -2,6 +2,68 @@ import discord
 from typing import Optional
 
 
+class ChallengeAcceptView(discord.ui.View):
+    """Accept / Decline buttons shown when a player is directly challenged."""
+
+    def __init__(self, challenger_id: int, opponent_id: int, timeout: float = 60.0):
+        super().__init__(timeout=timeout)
+        self.challenger_id = challenger_id
+        self.opponent_id = opponent_id
+        self.accepted: bool | None = None  # None = timed out
+
+    @discord.ui.button(
+        label="✅ Accept",
+        style=discord.ButtonStyle.success,
+        custom_id="hand_challenge_accept",
+    )
+    async def accept_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        if interaction.user.id != self.opponent_id:
+            await interaction.response.send_message(
+                "Only the challenged player can respond!", ephemeral=True
+            )
+            return
+
+        self.accepted = True
+        for child in self.children:
+            if isinstance(child, discord.ui.Button):
+                child.disabled = True
+        button.label = "✅ Challenge Accepted!"
+        button.style = discord.ButtonStyle.success
+        await interaction.response.edit_message(view=self)
+        self.stop()
+
+    @discord.ui.button(
+        label="❌ Decline",
+        style=discord.ButtonStyle.danger,
+        custom_id="hand_challenge_decline",
+    )
+    async def decline_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        if interaction.user.id != self.opponent_id:
+            await interaction.response.send_message(
+                "Only the challenged player can respond!", ephemeral=True
+            )
+            return
+
+        self.accepted = False
+        for child in self.children:
+            if isinstance(child, discord.ui.Button):
+                child.disabled = True
+        button.label = "❌ Challenge Declined"
+        await interaction.response.edit_message(view=self)
+        self.stop()
+
+    async def on_timeout(self):
+        for child in self.children:
+            if isinstance(child, discord.ui.Button):
+                child.disabled = True
+                child.style = discord.ButtonStyle.secondary
+        self.stop()
+
+
 class JoinMatchView(discord.ui.View):
     """
     Lobby view — one 'Join Match' button posted in the channel.
