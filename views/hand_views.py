@@ -164,7 +164,6 @@ class HandStatsView(discord.ui.View):
     @discord.ui.button(
         label="🤼 Hand Match Stats",
         style=discord.ButtonStyle.secondary,
-        emoji="🤼",
         custom_id="hand_profile_stats",
     )
     async def show_hand_stats(
@@ -196,17 +195,16 @@ class HandStatsView(discord.ui.View):
             else:
                 break
 
-        recent_icons = "".join(
-            "\u2705" if r == "W" else "\u274c" for r in recent[-5:]
+        recent_icons = " ".join(
+            f"`✅`" if r == "W" else f"`❎`" for r in recent[-5:]
         ) or "*(no matches yet)*"
 
         embed = discord.Embed(
-            title=f"`\U0001f93c {self.target_user.display_name}'s 1v1 Career`",
+            title=f"`🤼` **{self.target_user.display_name}'s 1v1 Career**",
             color=0x9B59B6,
         )
-        embed.set_thumbnail(url=self.target_user.display_avatar.url)
         embed.add_field(
-            name="\U0001f4ca Overall Record",
+            name="`📊` Overall Record",
             value=(
                 f"Matches: **{matches}**\n"
                 f"Wins: **{wins}** \u2502 Losses: **{losses}**\n"
@@ -215,7 +213,7 @@ class HandStatsView(discord.ui.View):
             inline=False,
         )
         embed.add_field(
-            name="\U0001f3c6 Win Breakdown",
+            name="`🏆` Win Breakdown",
             value=(
                 f"By Pin: **{pins}**\n"
                 f"By Stoppage: **{stoppages}**\n"
@@ -224,7 +222,7 @@ class HandStatsView(discord.ui.View):
             inline=False,
         )
         embed.add_field(
-            name="\U0001f94a Move Stats",
+            name="`🥊` Move Stats",
             value=(
                 f"Blocks: **{moves.get('blocked',  0)}** \u2502 "
                 f"Punches: **{moves.get('punch',   0)}** \u2502 "
@@ -236,7 +234,7 @@ class HandStatsView(discord.ui.View):
             inline=False,
         )
         embed.add_field(
-            name="\U0001f504 Tag Team",
+            name="`🔄` Tag Team",
             value=(
                 f"Tag Matches: **{tag_matches}**\n"
                 f"Hot Tags: **{hot_tags}**"

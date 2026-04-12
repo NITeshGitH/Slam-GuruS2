@@ -107,7 +107,7 @@ class Profile(commands.Cog):
             ring_history = user_data.get("ring_history", []) if isinstance(user_data, dict) else []
             recent_results = ring_history[-3:] if ring_history else []
             if recent_results:
-                form_str = "".join("✅" if m.get("result") == "win" else "❎" for m in recent_results)
+                form_str = " ".join("`✅`" if m.get("result") == "win" else "`❎`" for m in recent_results)
             else:
                 form_str = "No matches yet"
 
@@ -122,43 +122,42 @@ class Profile(commands.Cog):
                 color=discord.Color.gold(),
             )
             embed.set_author(
-                name=f"{target_user.display_name}'s Slam Guru Profile",
+                name=f"`{target_user.display_name}'s Slam Guru Profile`",
                 icon_url=target_user.display_avatar.url,
             )
-            embed.set_thumbnail(url=target_user.display_avatar.url)
 
             # ── Row 1: Identity ──────────────────────────────────────────────
-            embed.add_field(name="🌍 Global Rank",  value=f"**#{global_ranking}**",           inline=True)
-            embed.add_field(name="💰 Purse",         value=f"**{balance:,}** <:wcoin:1345744175068352543>", inline=True)
-            embed.add_field(name="🔥 Win Streak",    value=f"**{win_streak}**",                inline=True)
+            embed.add_field(name="`🌍` Global Rank",  value=f"*#{global_ranking}*",           inline=True)
+            embed.add_field(name="`💰` Purse",         value=f"*{balance:,}* <:wcoin:1345744175068352543>", inline=True)
+            embed.add_field(name="`🔥` Win Streak",    value=f"*{win_streak}*",                inline=True)
 
             # ── Row 2: Team ──────────────────────────────────────────────────
-            embed.add_field(name="⚔️ Team OVR",     value=f"**{team_ovr}**",                  inline=True)
-            embed.add_field(name="💎 Team Value",    value=f"**{team_value:,}** <:wcoin:1345744175068352543>", inline=True)
+            embed.add_field(name="`⚔️` Team OVR",     value=f"*{team_ovr}*",                  inline=True)
+            embed.add_field(name="`💎` Team Value",    value=f"*{team_value:,}* <:wcoin:1345744175068352543>", inline=True)
             embed.add_field(name="\u200b",           value="\u200b",                           inline=True)
 
             # ── Row 3: Ring ──────────────────────────────────────────────────
             embed.add_field(
-                name="🥊 Ring Match",
-                value=f"W **{ring_wins}** · L **{ring_losses}** · WR **{ring_wr}%**",
+                name="`🥊` Ring Match",
+                value=f"W *{ring_wins}* · L *{ring_losses}* · WR *{ring_wr}%*",
                 inline=True,
             )
             embed.add_field(
-                name="🏆 League",
-                value=f"{league_info['name']} · **{trophies}** 🏆",
+                name="`🏆` League",
+                value=f"{league_info['name']} · *{trophies}* `🏆`",
                 inline=True,
             )
-            embed.add_field(name="📈 Recent Form",  value=form_str or "No matches yet",        inline=True)
+            embed.add_field(name="`📈` Recent Form",  value=form_str or "No matches yet",        inline=True)
 
             # ── Row 4: Activities ────────────────────────────────────────────
             embed.add_field(
-                name="🌐 Atlas",
-                value=f"G **{atlas_games}** · W **{atlas_wins}** · WR **{atlas_wr}%**",
+                name="`🌐` Atlas",
+                value=f"G *{atlas_games}* · W *{atlas_wins}* · WR *{atlas_wr}%*",
                 inline=True,
             )
             embed.add_field(
-                name="🧠 Trivia",
-                value=f"**{trivia_correct}** / **{trivia_total}** correct · **{trivia_acc}%**",
+                name="`🧠` Trivia",
+                value=f"*{trivia_correct}* / *{trivia_total}* correct · *{trivia_acc}%*",
                 inline=True,
             )
             embed.add_field(name="\u200b", value="\u200b", inline=True)
