@@ -122,7 +122,7 @@ class Profile(commands.Cog):
                 color=discord.Color.gold(),
             )
             embed.set_author(
-                name=f"`{target_user.display_name}'s Slam Guru Profile`",
+                name=f"{target_user.display_name}'s Slam Guru Profile",
                 icon_url=target_user.display_avatar.url,
             )
 

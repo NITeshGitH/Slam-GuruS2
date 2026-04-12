@@ -7,7 +7,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
+from db import db
 from utilss.hand_config_manager import hand_config_mgr
+
+logger = logging.getLogger(__name__)
+
+_FLAG_DOC_ID      = "hand_flag_state"
+_WHITELIST_DOC_ID = "hand_whitelist"
 
 # Fallback TTLs — used before the first DB read completes
 _DEFAULT_FLAG_CACHE_TTL  = 60
@@ -30,7 +36,7 @@ class HandStatsCache:
     Entries auto-expire — no manual cleanup required.
     """
 
-    def __init__(self, ttl: int = STATS_CACHE_TTL_SEC):
+    def __init__(self, ttl: int = _DEFAULT_STATS_CACHE_TTL):
         self._ttl = ttl
         self._store: dict[str, _CacheEntry] = {}
 

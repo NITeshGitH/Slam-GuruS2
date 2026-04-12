@@ -130,6 +130,13 @@ class WweBot(commands.Bot):
         command_name = interaction.command.name if interaction.command else "Unknown"
         if isinstance(error, discord.app_commands.CheckFailure):
             logger.debug(f"Command '{command_name}' check failed for {interaction.user.name}: {error}")
+            if not interaction.response.is_done():
+                try:
+                    await interaction.response.send_message(
+                        "❌ You are not authorized to use this command.", ephemeral=True
+                    )
+                except discord.HTTPException:
+                    pass
         else:
             logger.error(f"Ignoring exception in command '{command_name}':", exc_info=error)
             if not interaction.response.is_done():

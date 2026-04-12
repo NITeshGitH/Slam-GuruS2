@@ -1,5 +1,12 @@
 from utilss.hand_config_manager import DEFAULT_CONFIG
 
+TURN_TIMEOUT     = DEFAULT_CONFIG["turn_timeout"]
+TOSS_TIMEOUT     = DEFAULT_CONFIG["toss_timeout"]
+AUTO_WIN_SCORE   = DEFAULT_CONFIG["auto_win_score"]
+MIN_PIN_SCORE    = DEFAULT_CONFIG["min_pin_score"]
+MAX_RECOVERY_USES = DEFAULT_CONFIG["max_recovery_uses"]
+BAR_LENGTH       = DEFAULT_CONFIG["bar_length"]
+
 # ── GIF Pools — Move GIFs ────────────────────────────────────────────────────
 MOVE_GIFS: dict[str, list[str]] = {
     "Blocked": [
@@ -81,7 +88,7 @@ _BAR_FILLED = "🟥"
 _BAR_EMPTY  = "⬛"
 
 
-def build_score_bar(score: int, bar_max: int, bar_length: int = 10) -> str:
+def build_score_bar(score: int, bar_max: int = AUTO_WIN_SCORE, bar_length: int = BAR_LENGTH) -> str:
     """Return an emoji progress bar for the given score."""
     filled = min(bar_length, int((score / bar_max) * bar_length))
     return _BAR_FILLED * filled + _BAR_EMPTY * (bar_length - filled)
