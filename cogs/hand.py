@@ -609,11 +609,11 @@ class Hand(commands.Cog):
             partner_b_name=p_b_name,
         )
 
-    @hand_group.command(name="join", description="Join an open Hand PvP lobby in this channel.")
+    @hand_group.command(name="join", description="How to join a Hand PvP lobby.")
     async def hand_join(self, interaction: discord.Interaction):
         await interaction.response.send_message(
-            "💡 Use the **⚔️ Join Match** button from the lobby embed to join a match! "
-            "If no lobby is open, ask someone to run `/hand create`.",
+            "💡 Use the **⚔️ Join Match** button from the lobby embed to join a match!\n"
+            "If no lobby is open, ask someone to run `/hand singles` or `/hand tag`.",
             ephemeral=True,
         )
 
