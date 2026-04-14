@@ -70,6 +70,20 @@ def _embed_color(a_score: int, d_score: int) -> int:
     return COLOR_TIED
 
 
+async def _safe_send(channel: discord.TextChannel, *args, retries: int = 3, **kwargs) -> None:
+    delay = 2.0
+    for attempt in range(retries):
+        try:
+            await channel.send(*args, **kwargs)
+            return
+        except discord.errors.DiscordServerError as e:
+            if attempt == retries - 1:
+                raise
+            logger.warning(f"[Hand] Discord 503 on channel.send (attempt {attempt + 1}/{retries}), retrying in {delay}s: {e}")
+            await asyncio.sleep(delay)
+            delay *= 2
+
+
 async def _dm_number(
     bot: commands.Bot,
     user_id: int,
@@ -124,7 +138,7 @@ def _build_lobby_embed(
     mode: str,
 ) -> discord.Embed:
     embed = discord.Embed(
-        title="🤼 HAND MATCH — Lobby Open!",
+        title="`🤼 HAND MATCH — Lobby Open!`",
         description=(
             f"**{host_name}** is challenging someone to a Hand Match!\n\n"
             f"**Mode:** `{mode.capitalize()}`\n"
@@ -159,7 +173,7 @@ def _build_turn_embed(
     )
 
     embed = discord.Embed(
-        title=f"🤼 HAND MATCH — Turn {turn_number}",
+        title=f"`🤼 HAND MATCH — Turn {turn_number}`",
         color=color,
         timestamp=datetime.now(timezone.utc),
     )
@@ -289,7 +303,7 @@ def _build_turn_embed(
 
 def _build_final_embed(match: MatchState, winner_name: str, result_type: str) -> discord.Embed:
     embed = discord.Embed(
-        title="🏆 MATCH OVER!",
+        title="`🏆 MATCH OVER!`",
         color=COLOR_MATCH_OVER,
         timestamp=datetime.now(timezone.utc),
     )
@@ -384,8 +398,9 @@ class Hand(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        # channel_id → MatchState (prevents duplicate matches in same channel)
         self.active_matches: dict[int, MatchState] = {}
+        self.active_channels: set[int] = set()   # locked from command start → finally
+        self.active_players: set[int] = set()    # every user in any match flow
 
     hand_group = app_commands.Group(
         name="hand",
@@ -409,7 +424,7 @@ class Hand(commands.Cog):
             )
             return False
 
-        if channel.id in self.active_matches:
+        if channel.id in self.active_channels:
             await interaction.response.send_message(
                 "There's already an active Hand Match in this channel! "
                 "Finish it before starting a new one.",
@@ -417,7 +432,22 @@ class Hand(commands.Cog):
             )
             return False
 
+        if interaction.user.id in self.active_players:
+            await interaction.response.send_message(
+                "⚠️ You're already in an active match! Finish it before starting another.",
+                ephemeral=True,
+            )
+            return False
+
         return True
+
+    async def _can_dm(self, user: discord.User | discord.Member) -> bool:
+        try:
+            msg = await user.send("🔔 Checking DM access for Hand Match...")
+            await msg.delete()
+            return True
+        except (discord.Forbidden, discord.HTTPException):
+            return False
 
     @hand_group.command(name="singles", description="Start a 1v1 Hand PvP match.")
     @check_maintenance()
@@ -435,92 +465,129 @@ class Hand(commands.Cog):
 
         if opponent:
             if opponent.id == host.id:
-                await interaction.response.send_message(
-                    "You can't challenge yourself!", ephemeral=True
-                )
+                await interaction.response.send_message("You can't challenge yourself!", ephemeral=True)
                 return
             if opponent.bot:
+                await interaction.response.send_message("You can't challenge a bot!", ephemeral=True)
+                return
+            if opponent.id in self.active_players:
                 await interaction.response.send_message(
-                    "You can't challenge a bot!", ephemeral=True
+                    f"⚠️ **{opponent.display_name}** is already in an active match!", ephemeral=True
                 )
                 return
 
-            await interaction.response.defer()
-
-            challenge_embed = discord.Embed(
-                title="🤼 HAND MATCH — Challenge!",
-                description=(
-                    f"**{host.display_name}** has challenged **{opponent.display_name}** "
-                    f"to a **Singles** Hand Match!\n\n"
-                    f"**Rules:**\n"
-                    f"> Each turn: both players DM a number **1–6**\n"
-                    f"> Gap between numbers determines the move & points\n"
-                    f"> First to **{AUTO_WIN_SCORE} pts** wins by Referee Stoppage\n"
-                    f"> Or attempt a **Pin** (input `0`) at **{MIN_PIN_SCORE}+ pts**\n\n"
-                    f"{opponent.mention}, do you accept?"
-                ),
-                color=COLOR_LOBBY,
-            )
-            challenge_embed.set_thumbnail(url=host.display_avatar.url)
-            challenge_embed.set_footer(text="Slam Guru • Hand PvP • 60s to respond")
-
-            challenge_view = ChallengeAcceptView(
-                challenger_id=host.id, opponent_id=opponent.id
-            )
-            await interaction.followup.send(embed=challenge_embed, view=challenge_view)
-            await challenge_view.wait()
-
-            if challenge_view.accepted is None:
-                challenge_embed.title = "🤼 HAND MATCH — Challenge Expired"
-                challenge_embed.color = 0x95A5A6
-                await interaction.edit_original_response(embed=challenge_embed, view=None)
+            await interaction.response.defer(ephemeral=True)
+            if not await self._can_dm(host):
+                await interaction.followup.send(
+                    "❌ **Your DMs are closed!**\n"
+                    "Hand Match requires DMs to send you turn prompts.\n"
+                    "Please enable **\"Allow direct messages from server members\"** in your Privacy Settings.",
+                    ephemeral=True,
+                )
                 return
 
-            if not challenge_view.accepted:
-                challenge_embed.title = "🤼 HAND MATCH — Challenge Declined"
-                challenge_embed.color = 0xE74C3C
-                await interaction.edit_original_response(embed=challenge_embed, view=None)
+            self.active_channels.add(channel.id)
+            self.active_players.add(host.id)
+            joined_players: set[int] = {host.id}
+            try:
+                challenge_embed = discord.Embed(
+                    title="`🤼 HAND MATCH — Challenge!`",
+                    description=(
+                        f"**{host.display_name}** has challenged **{opponent.display_name}** "
+                        f"to a **Singles** Hand Match!\n\n"
+                        f"**Rules:**\n"
+                        f"> Each turn: both players DM a number **1–6**\n"
+                        f"> Gap between numbers determines the move & points\n"
+                        f"> First to **{AUTO_WIN_SCORE} pts** wins by Referee Stoppage\n"
+                        f"> Or attempt a **Pin** (input `0`) at **{MIN_PIN_SCORE}+ pts**\n\n"
+                        f"📩 *Both players must have DMs open to play.*\n\n"
+                        f"{opponent.mention}, do you accept?"
+                    ),
+                    color=COLOR_LOBBY,
+                )
+                challenge_embed.set_thumbnail(url=host.display_avatar.url)
+                challenge_embed.set_footer(text="Slam Guru • Hand PvP • 60s to respond")
+
+                challenge_view = ChallengeAcceptView(
+                    challenger_id=host.id,
+                    opponent_id=opponent.id,
+                    active_players=self.active_players,
+                )
+                msg = await interaction.followup.send(
+                    content=opponent.mention, embed=challenge_embed, view=challenge_view, wait=True
+                )
+                challenge_view.message = msg
+                await challenge_view.wait()
+
+                if challenge_view.accepted is None:
+                    challenge_embed.title = "`🤼 HAND MATCH — Challenge Expired`"
+                    challenge_embed.color = 0x95A5A6
+                    await msg.edit(embed=challenge_embed, view=None)
+                    return
+
+                if not challenge_view.accepted:
+                    challenge_embed.title = "`🤼 HAND MATCH — Challenge Declined`"
+                    challenge_embed.color = 0xE74C3C
+                    await msg.edit(embed=challenge_embed, view=None)
+                    return
+
+                joined_players.add(opponent.id)
+                self.active_players.add(opponent.id)
+
+                player_a = PlayerState(user_id=host.id, name=host.display_name)
+                player_b = PlayerState(user_id=opponent.id, name=opponent.display_name)
+
+                await self._run_singles_match(channel=channel, player_a=player_a, player_b=player_b)
+            finally:
+                self.active_channels.discard(channel.id)
+                for pid in joined_players:
+                    self.active_players.discard(pid)
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        if not await self._can_dm(host):
+            await interaction.followup.send(
+                "❌ **Your DMs are closed!**\n"
+                "Hand Match requires DMs to send you turn prompts.\n"
+                "Please enable **\"Allow direct messages from server members\"** in your Privacy Settings.",
+                ephemeral=True,
+            )
+            return
+
+        self.active_channels.add(channel.id)
+        self.active_players.add(host.id)
+        joined_players: set[int] = {host.id}
+        try:
+            lobby_embed = _build_lobby_embed(host.display_name, host.display_avatar.url, "singles")
+            view = JoinMatchView(host_id=host.id, active_players=self.active_players)
+            msg = await interaction.followup.send(embed=lobby_embed, view=view, wait=True)
+            view.message = msg
+
+            await view.wait()
+
+            if view.cancelled:
+                lobby_embed.color = 0x95A5A6
+                lobby_embed.title = "`🤼 HAND MATCH — Lobby Cancelled`"
+                await msg.edit(embed=lobby_embed, view=None)
                 return
+
+            if not view.joined or view.joiner_id is None:
+                lobby_embed.color = 0x95A5A6
+                lobby_embed.title = "`🤼 HAND MATCH — Lobby Expired`"
+                await msg.edit(embed=lobby_embed, view=None)
+                return
+
+            joined_players.add(view.joiner_id)
+            self.active_players.add(view.joiner_id)
 
             player_a = PlayerState(user_id=host.id, name=host.display_name)
-            player_b = PlayerState(user_id=opponent.id, name=opponent.display_name)
+            player_b = PlayerState(user_id=view.joiner_id, name=view.joiner_name)
 
-            await self._run_singles_match(
-                interaction=interaction,
-                channel=channel,
-                player_a=player_a,
-                player_b=player_b,
-            )
-            return
-
-        await interaction.response.defer()
-        lobby_embed = _build_lobby_embed(host.display_name, host.display_avatar.url, "singles")
-        view = JoinMatchView(host_id=host.id)
-        await interaction.followup.send(embed=lobby_embed, view=view)
-
-        await view.wait()
-
-        if view.cancelled:
-            lobby_embed.color = 0x95A5A6
-            lobby_embed.title = "🤼 HAND MATCH — Lobby Cancelled"
-            await interaction.edit_original_response(embed=lobby_embed, view=None)
-            return
-
-        if not view.joined or view.joiner_id is None:
-            lobby_embed.color = 0x95A5A6
-            lobby_embed.title = "🤼 HAND MATCH — Lobby Expired"
-            await interaction.edit_original_response(embed=lobby_embed, view=None)
-            return
-
-        player_a = PlayerState(user_id=host.id, name=host.display_name)
-        player_b = PlayerState(user_id=view.joiner_id, name=view.joiner_name)
-
-        await self._run_singles_match(
-            interaction=interaction,
-            channel=channel,
-            player_a=player_a,
-            player_b=player_b,
-        )
+            await self._run_singles_match(channel=channel, player_a=player_a, player_b=player_b)
+        finally:
+            self.active_channels.discard(channel.id)
+            for pid in joined_players:
+                self.active_players.discard(pid)
 
     @hand_group.command(name="tag", description="Start a 2v2 Tag Team Hand PvP match.")
     @check_maintenance()
@@ -540,83 +607,105 @@ class Hand(commands.Cog):
             return
 
         channel = cast(discord.TextChannel, interaction.channel)
-
-        if opponent.id == interaction.user.id:
-            await interaction.response.send_message(
-                "You can't be your own opponent!", ephemeral=True
-            )
-            return
-
-        if opponent.bot:
-            await interaction.response.send_message(
-                "You can't challenge a bot!", ephemeral=True
-            )
-            return
-
-        await interaction.response.defer()
         captain_a = interaction.user
         captain_b = opponent
+
+        if captain_b.id == captain_a.id:
+            await interaction.response.send_message("You can't be your own opponent!", ephemeral=True)
+            return
+        if captain_b.bot:
+            await interaction.response.send_message("You can't challenge a bot!", ephemeral=True)
+            return
+        if captain_b.id in self.active_players:
+            await interaction.response.send_message(
+                f"⚠️ **{captain_b.display_name}** is already in an active match!", ephemeral=True
+            )
+            return
 
         if partner_a and partner_b:
             ids = {captain_a.id, captain_b.id, partner_a.id, partner_b.id}
             if len(ids) != 4:
-                await interaction.followup.send(
-                    "All 4 players must be different users.", ephemeral=True
-                )
+                await interaction.response.send_message("All 4 players must be different users.", ephemeral=True)
                 return
-            p_a_name = partner_a.display_name
-            p_b_name = partner_b.display_name
-            pa_id = partner_a.id
-            pb_id = partner_b.id
-        else:
-            lobby_embed = discord.Embed(
-                title="🤼 TAG MATCH — Lobby Open!",
-                description=(
-                    f"🔴 **Captain A (Red):** {captain_a.display_name}\n"
-                    f"🔵 **Captain B (Blue):** {captain_b.display_name}\n\n"
-                    f"Partners: click your team's button to join!\n"
-                    f"*(Captains cannot click their own team's button)*"
-                ),
-                color=COLOR_LOBBY,
+            for p in (partner_a, partner_b):
+                if p.id in self.active_players:
+                    await interaction.response.send_message(
+                        f"⚠️ **{p.display_name}** is already in an active match!", ephemeral=True
+                    )
+                    return
+
+        await interaction.response.defer(ephemeral=True)
+        if not await self._can_dm(captain_a):
+            await interaction.followup.send(
+                "❌ **Your DMs are closed!**\n"
+                "Hand Match requires DMs to send you turn prompts.\n"
+                "Please enable **\"Allow direct messages from server members\"** in your Privacy Settings.",
+                ephemeral=True,
             )
-            tag_view = TagTeamLobbyView(
+            return
+
+        self.active_channels.add(channel.id)
+        self.active_players.add(captain_a.id)
+        joined_players: set[int] = {captain_a.id}
+        try:
+            if partner_a and partner_b:
+                pa_id    = partner_a.id
+                p_a_name = partner_a.display_name
+                pb_id    = partner_b.id
+                p_b_name = partner_b.display_name
+                joined_players.update({captain_b.id, pa_id, pb_id})
+                self.active_players.update({captain_b.id, pa_id, pb_id})
+            else:
+                lobby_embed = discord.Embed(
+                    title="`🤼 TAG MATCH — Lobby Open!`",
+                    description=(
+                        f"🔴 **Captain A (Red):** {captain_a.display_name}\n"
+                        f"🔵 **Captain B (Blue):** {captain_b.display_name}\n\n"
+                        f"Partners: click your team's button to join!\n"
+                        f"*(Captains cannot click their own team's button)*\n\n"
+                        f"📩 *All players must have DMs open to play.*"
+                    ),
+                    color=COLOR_LOBBY,
+                )
+                tag_view = TagTeamLobbyView(
+                    captain_a_id=captain_a.id,
+                    captain_b_id=captain_b.id,
+                    active_players=self.active_players,
+                )
+                msg = await interaction.followup.send(embed=lobby_embed, view=tag_view, wait=True)
+                tag_view.message = msg
+                await tag_view.wait()
+
+                if tag_view.cancelled:
+                    await msg.edit(content="Tag match lobby cancelled by a captain.", embed=None, view=None)
+                    return
+
+                if tag_view.partner_a_id is None or tag_view.partner_b_id is None:
+                    await msg.edit(content="Tag match lobby expired — not all partners joined.", embed=None, view=None)
+                    return
+
+                pa_id    = tag_view.partner_a_id
+                p_a_name = tag_view.partner_a_name
+                pb_id    = tag_view.partner_b_id
+                p_b_name = tag_view.partner_b_name
+                joined_players.update({captain_b.id, pa_id, pb_id})
+                self.active_players.update({captain_b.id, pa_id, pb_id})
+
+            await self._run_tag_match(
+                channel=channel,
                 captain_a_id=captain_a.id,
+                captain_a_name=captain_a.display_name,
                 captain_b_id=captain_b.id,
+                captain_b_name=captain_b.display_name,
+                partner_a_id=pa_id,
+                partner_a_name=p_a_name,
+                partner_b_id=pb_id,
+                partner_b_name=p_b_name,
             )
-            await interaction.followup.send(embed=lobby_embed, view=tag_view)
-            await tag_view.wait()
-
-            if tag_view.cancelled:
-                await interaction.edit_original_response(
-                    content="Tag match lobby cancelled by a captain.",
-                    view=None,
-                )
-                return
-
-            if tag_view.partner_a_id is None or tag_view.partner_b_id is None:
-                await interaction.edit_original_response(
-                    content="Tag match lobby expired — not all partners joined.",
-                    view=None,
-                )
-                return
-
-            pa_id    = tag_view.partner_a_id
-            p_a_name = tag_view.partner_a_name
-            pb_id    = tag_view.partner_b_id
-            p_b_name = tag_view.partner_b_name
-
-        await self._run_tag_match(
-            interaction=interaction,
-            channel=channel,
-            captain_a_id=captain_a.id,
-            captain_a_name=captain_a.display_name,
-            captain_b_id=captain_b.id,
-            captain_b_name=captain_b.display_name,
-            partner_a_id=pa_id,
-            partner_a_name=p_a_name,
-            partner_b_id=pb_id,
-            partner_b_name=p_b_name,
-        )
+        finally:
+            self.active_channels.discard(channel.id)
+            for pid in joined_players:
+                self.active_players.discard(pid)
 
     @hand_group.command(name="join", description="How to join a Hand PvP lobby.")
     async def hand_join(self, interaction: discord.Interaction):
@@ -638,7 +727,7 @@ class Hand(commands.Cog):
         Re-runs automatically on tie.
         """
         toss_embed = discord.Embed(
-            title="🎲 TOSS TIME!",
+            title="`🎲 TOSS TIME!`",
             description=(
                 "Both players have been DM'd — pick a number **1-5**.\n"
                 "Whoever is **closest** to the bot's secret roll goes first!"
@@ -648,7 +737,7 @@ class Hand(commands.Cog):
         gif_url = _misc_gif("toss")
         if gif_url:
             toss_embed.set_image(url=gif_url)
-        await channel.send(embed=toss_embed)
+        await _safe_send(channel, embed=toss_embed)
 
         round_num = 0
         while True:
@@ -670,17 +759,20 @@ class Hand(commands.Cog):
 
             # Handle timeouts
             if pick_a is None and pick_b is None:
-                await channel.send(
+                await _safe_send(
+                    channel,
                     f"⌛ Both players failed to respond to the toss. **{player_a.name}** attacks first by default."
                 )
                 return "a"
             if pick_a is None:
-                await channel.send(
+                await _safe_send(
+                    channel,
                     f"⌛ **{player_a.name}** didn't respond to the toss — **{player_b.name}** attacks first!"
                 )
                 return "b"
             if pick_b is None:
-                await channel.send(
+                await _safe_send(
+                    channel,
                     f"⌛ **{player_b.name}** didn't respond to the toss — **{player_a.name}** attacks first!"
                 )
                 return "a"
@@ -690,7 +782,7 @@ class Hand(commands.Cog):
 
             winner_name = player_a.name if result == "a" else player_b.name
             toss_result_embed = discord.Embed(
-                title="🎉 Toss Result!",
+                title="`🎉 Toss Result!`",
                 description=(
                     f"Bot rolled **{bot_roll}**!\n"
                     f"**{player_a.name}** picked `{pick_a}` • "
@@ -702,47 +794,50 @@ class Hand(commands.Cog):
             gif_url = _misc_gif("toss")
             if gif_url:
                 toss_result_embed.set_image(url=gif_url)
-            await channel.send(embed=toss_result_embed)
+            await _safe_send(channel, embed=toss_result_embed)
             return result
 
     async def _run_singles_match(
         self,
-        interaction: discord.Interaction,
         channel: discord.TextChannel,
         player_a: PlayerState,
         player_b: PlayerState,
     ) -> None:
+        start_embed = discord.Embed(
+            title="`⚔️ MATCH STARTING!`",
+            description=(
+                f"**{player_a.name}** vs **{player_b.name}**\n\n"
+                f"Get ready! Both players will receive DMs for each turn.\n"
+                f"📩 *Check your DMs — your toss prompt is on the way!*"
+            ),
+            color=COLOR_TOSS,
+        )
+        start_embed.set_footer(text="Slam Guru • Hand PvP • Singles Match")
+        await _safe_send(channel, embed=start_embed)
 
-        # ── Toss ─────────────────────────────────────────────
-        toss_winner = await self._run_toss(channel, player_a, player_b)
+        player_a.pin_lock_threshold = MIN_PIN_SCORE
+        player_b.pin_lock_threshold = MIN_PIN_SCORE
 
-        if toss_winner == "a":
-            attacker, defender = player_a, player_b
-        else:
-            attacker, defender = player_b, player_a
-
-        attacker.pin_lock_threshold = MIN_PIN_SCORE
-        defender.pin_lock_threshold = MIN_PIN_SCORE
-
-        # ── Build MatchState ──────────────────────────────────
         match = MatchState(
             mode="singles",
             match_id=str(uuid.uuid4()),
             channel_id=channel.id,
             guild_id=channel.guild.id,
-            attacker=attacker,
-            defender=defender,
+            attacker=player_a,
+            defender=player_b,
         )
         self.active_matches[channel.id] = match
 
         try:
+            toss_winner = await self._run_toss(channel, player_a, player_b)
+            if toss_winner == "b":
+                match.attacker, match.defender = player_b, player_a
             await self._turn_loop(channel, match, "singles")
         finally:
             self.active_matches.pop(channel.id, None)
 
     async def _run_tag_match(
         self,
-        interaction: discord.Interaction,
         channel: discord.TextChannel,
         captain_a_id: int,
         captain_a_name: str,
@@ -762,18 +857,20 @@ class Hand(commands.Cog):
         team_a = TeamState(captain=captain_a, partner=partner_a)
         team_b = TeamState(captain=captain_b, partner=partner_b)
 
-        # Announce teams
+        # Announce match start with teams
         teams_embed = discord.Embed(
-            title="🤼 TAG MATCH — Teams Set!",
+            title="`⚔️ TAG MATCH STARTING!`",
             description=(
                 f"🔴 **Team Red**\n"
                 f"Captain: **{captain_a_name}** │ Partner: **{partner_a_name}**\n\n"
                 f"🔵 **Team Blue**\n"
                 f"Captain: **{captain_b_name}** │ Partner: **{partner_b_name}**\n\n"
-                f"*Captains start as Legal Men. Tags available via input `7` while attacking.*"
+                f"*Captains start as Legal Men. Tags available via input `7` while attacking.*\n\n"
+                f"📩 *Check your DMs — all players will receive prompts there!*"
             ),
             color=COLOR_LOBBY,
         )
+        teams_embed.set_footer(text="Slam Guru • Hand PvP • Tag Match")
         await channel.send(embed=teams_embed)
 
         # ── Toss between captains ─────────────────────────────
@@ -828,7 +925,7 @@ class Hand(commands.Cog):
         atk_max, def_max = get_pin_ranges(attacker.score)
 
         ann_embed = discord.Embed(
-            title="📌 PIN ATTEMPT!",
+            title="`📌 PIN ATTEMPT!`",
             description=(
                 f"**{attacker_name}** goes for the cover on **{defender_name}**!\n\n"
                 f"Both players pick: `1-{atk_max}`\n"
@@ -873,7 +970,7 @@ class Hand(commands.Cog):
                 finalize_pin_failure(match)
 
                 kickout_embed = discord.Embed(
-                    title=f"💥 KICKOUT AT COUNT {count}!",
+                    title=f"`💥 KICKOUT AT COUNT {count}!`",
                     description=(
                         f"**{attacker_name}**: `{atk_pick}` vs **{defender_name}**: `{def_pick}`\n\n"
                         f"**{defender_name}** matches the number and kicks out! 💪"
@@ -903,7 +1000,7 @@ class Hand(commands.Cog):
             if count < 3:
                 count_label = "Can they survive?!" if count == 1 else "This could be it!!"
                 count_embed = discord.Embed(
-                    title=f"📌 PIN COUNT: {count}{'!' * count}",
+                    title=f"`📌 PIN COUNT: {count}{'!' * count}`",
                     description=(
                         f"**{attacker_name}**: `{atk_pick}` vs **{defender_name}**: `{def_pick}`\n\n"
                         f"{'📌 ' * count} *{count_label}*"
@@ -917,7 +1014,7 @@ class Hand(commands.Cog):
                 finalize_pin_success(match)
 
                 win_embed = discord.Embed(
-                    title="📌 1... 2... 3!!! IT'S OVER!",
+                    title="`📌 1... 2... 3!!! IT'S OVER!`",
                     description=(
                         f"**{attacker_name}**: `{atk_pick}` vs **{defender_name}**: `{def_pick}`\n\n"
                         f"**{attacker_name}** WINS BY **PINFALL**! 🏆"
@@ -1020,7 +1117,7 @@ class Hand(commands.Cog):
             def_strikes = afk_warnings.get(defender.user_id, 0)
 
             # Both hit the limit simultaneously → cancel, no result
-            if atk_afk and def_afk and atk_strikes > max_afk and def_strikes > max_afk:
+            if atk_afk and def_afk and atk_strikes >= max_afk and def_strikes >= max_afk:
                 await channel.send(
                     f"⚠️ **Both players went AFK!** Match has been **cancelled** — no result recorded."
                 )
@@ -1028,7 +1125,7 @@ class Hand(commands.Cog):
                 return
 
             # Attacker hit the limit → forfeit
-            if atk_afk and atk_strikes > max_afk:
+            if atk_afk and atk_strikes >= max_afk:
                 match.finished = True
                 match.winner_id = defender.user_id
                 match.winner_name = defender.name
@@ -1049,7 +1146,7 @@ class Hand(commands.Cog):
                 return
 
             # Defender hit the limit → forfeit (attacker wins)
-            if def_afk and def_strikes > max_afk:
+            if def_afk and def_strikes >= max_afk:
                 match.finished = True
                 match.winner_id = attacker.user_id
                 match.winner_name = attacker.name
@@ -1112,6 +1209,23 @@ class Hand(commands.Cog):
 
             assert atk_input is not None and def_input is not None
             result = process_turn(match, atk_input, def_input, engine_config)
+
+            # ── Pin attempted below threshold → retry attacker input ──────
+            if result.pin_attempted and result.pin_invalid:
+                await channel.send(
+                    f"❌ **{atk_name_before}**, you need **{match.attacker.pin_lock_threshold} pts** to attempt a Pin! "
+                    f"Re-entering your turn — pick `1-6`."
+                )
+                retry_prompt = (
+                    f"⚠️ **Pin rejected!** You need {match.attacker.pin_lock_threshold} pts first.\n"
+                    f"Pick a number **1–6** for this turn:"
+                )
+                atk_input = await _dm_number(
+                    self.bot, attacker.user_id, retry_prompt, set(range(1, 7)), TURN_TIMEOUT
+                )
+                if atk_input is None:
+                    atk_input = random.randint(1, 6)
+                result = process_turn(match, atk_input, def_input, engine_config)
 
             # ── Interactive pin sequence ─────────────────────────
             if result.pin_attempted and not result.pin_invalid:

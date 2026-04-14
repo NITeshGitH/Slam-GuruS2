@@ -2,26 +2,43 @@ import discord
 from typing import Optional
 
 
-class ChallengeAcceptView(discord.ui.View):
-    """Accept / Decline buttons shown when a player is directly challenged."""
+async def _check_dm(user: discord.User | discord.Member) -> bool:
+    try:
+        msg = await user.send("🔔 Checking DM access for Hand Match...")
+        await msg.delete()
+        return True
+    except (discord.Forbidden, discord.HTTPException):
+        return False
 
-    def __init__(self, challenger_id: int, opponent_id: int, timeout: float = 60.0):
+
+class ChallengeAcceptView(discord.ui.View):
+    def __init__(self, challenger_id: int, opponent_id: int, active_players: set[int], timeout: float = 60.0):
         super().__init__(timeout=timeout)
         self.challenger_id = challenger_id
         self.opponent_id = opponent_id
-        self.accepted: bool | None = None  # None = timed out
+        self.active_players = active_players
+        self.accepted: bool | None = None
+        self.message: Optional[discord.Message] = None
 
-    @discord.ui.button(
-        label="✅ Accept",
-        style=discord.ButtonStyle.success,
-        custom_id="hand_challenge_accept",
-    )
-    async def accept_button(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
+    @discord.ui.button(label="✅ Accept", style=discord.ButtonStyle.success, custom_id="hand_challenge_accept")
+    async def accept_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.opponent_id:
+            await interaction.response.send_message("Only the challenged player can respond!", ephemeral=True)
+            return
+
+        if interaction.user.id in self.active_players:
             await interaction.response.send_message(
-                "Only the challenged player can respond!", ephemeral=True
+                "⚠️ You're already in an active match! Finish it before accepting another.", ephemeral=True
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        if not await _check_dm(interaction.user):
+            await interaction.followup.send(
+                "❌ **Your DMs are closed!**\n"
+                "Hand Match requires DMs to send you turn prompts.\n"
+                "Please enable **\"Allow direct messages from server members\"** in your Privacy Settings and try again.",
+                ephemeral=True,
             )
             return
 
@@ -31,21 +48,18 @@ class ChallengeAcceptView(discord.ui.View):
                 child.disabled = True
         button.label = "✅ Challenge Accepted!"
         button.style = discord.ButtonStyle.success
-        await interaction.response.edit_message(view=self)
+        await interaction.edit_original_response(content="✅ DMs verified! Match starting...")
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
         self.stop()
 
-    @discord.ui.button(
-        label="❌ Decline",
-        style=discord.ButtonStyle.danger,
-        custom_id="hand_challenge_decline",
-    )
-    async def decline_button(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
+    @discord.ui.button(label="❌ Decline", style=discord.ButtonStyle.danger, custom_id="hand_challenge_decline")
+    async def decline_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.opponent_id:
-            await interaction.response.send_message(
-                "Only the challenged player can respond!", ephemeral=True
-            )
+            await interaction.response.send_message("Only the challenged player can respond!", ephemeral=True)
             return
 
         self.accepted = False
@@ -61,40 +75,48 @@ class ChallengeAcceptView(discord.ui.View):
             if isinstance(child, discord.ui.Button):
                 child.disabled = True
                 child.style = discord.ButtonStyle.secondary
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
         self.stop()
 
 
 class JoinMatchView(discord.ui.View):
-    """
-    Lobby view — one 'Join Match' button posted in the channel.
-    When clicked, it records the joining user and stops the view.
-    """
-
-    def __init__(self, host_id: int, timeout: float = 120.0):
+    def __init__(self, host_id: int, active_players: set[int], timeout: float = 120.0):
         super().__init__(timeout=timeout)
         self.host_id = host_id
+        self.active_players = active_players
         self.joiner_id: Optional[int] = None
         self.joiner_name: str = ""
         self.joined = False
         self.cancelled = False
+        self.message: Optional[discord.Message] = None
 
-    @discord.ui.button(
-        label="⚔️ Join Match",
-        style=discord.ButtonStyle.success,
-        custom_id="hand_join_match",
-    )
-    async def join_button(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
+    @discord.ui.button(label="⚔️ Join Match", style=discord.ButtonStyle.success, custom_id="hand_join_match")
+    async def join_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id == self.host_id:
-            await interaction.response.send_message(
-                "You can't join your own match!", ephemeral=True
-            )
+            await interaction.response.send_message("You can't join your own match!", ephemeral=True)
             return
 
         if self.joined:
+            await interaction.response.send_message("This match already has a second player!", ephemeral=True)
+            return
+
+        if interaction.user.id in self.active_players:
             await interaction.response.send_message(
-                "This match already has a second player!", ephemeral=True
+                "⚠️ You're already in an active match! Finish it before joining another.", ephemeral=True
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        if not await _check_dm(interaction.user):
+            await interaction.followup.send(
+                "❌ **Your DMs are closed!**\n"
+                "Hand Match requires DMs to send you turn prompts.\n"
+                "Please enable **\"Allow direct messages from server members\"** in your Privacy Settings and try again.",
+                ephemeral=True,
             )
             return
 
@@ -105,21 +127,21 @@ class JoinMatchView(discord.ui.View):
         button.label = f"✅ {interaction.user.display_name} joined!"
         button.disabled = True
         button.style = discord.ButtonStyle.secondary
-        await interaction.response.edit_message(view=self)
+        for child in self.children:
+            if isinstance(child, discord.ui.Button) and child.custom_id == "hand_cancel_match":
+                child.disabled = True
+        await interaction.edit_original_response(content="✅ DMs verified! Match starting...")
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
         self.stop()
 
-    @discord.ui.button(
-        label="Cancel",
-        style=discord.ButtonStyle.danger,
-        custom_id="hand_cancel_match",
-    )
-    async def cancel_button(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger, custom_id="hand_cancel_match")
+    async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.host_id:
-            await interaction.response.send_message(
-                "Only the host can cancel the lobby!", ephemeral=True
-            )
+            await interaction.response.send_message("Only the host can cancel the lobby!", ephemeral=True)
             return
 
         self.cancelled = True
@@ -135,51 +157,53 @@ class JoinMatchView(discord.ui.View):
             if isinstance(child, discord.ui.Button):
                 child.disabled = True
                 child.style = discord.ButtonStyle.secondary
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
         self.stop()
 
 
 class TagTeamLobbyView(discord.ui.View):
-    """
-    Tag team lobby — two separate join buttons, one per team.
-    Partner A joins Team Red, Partner B joins Team Blue.
-    """
-
-    def __init__(self, captain_a_id: int, captain_b_id: int, timeout: float = 180.0):
+    def __init__(self, captain_a_id: int, captain_b_id: int, active_players: set[int], timeout: float = 180.0):
         super().__init__(timeout=timeout)
         self.captain_a_id = captain_a_id
         self.captain_b_id = captain_b_id
+        self.active_players = active_players
         self.partner_a_id: Optional[int] = None
         self.partner_a_name: str = ""
         self.partner_b_id: Optional[int] = None
         self.partner_b_name: str = ""
         self.cancelled = False
-        self._check_ready_called = False
+        self.message: Optional[discord.Message] = None
 
     def _is_ready(self) -> bool:
         return self.partner_a_id is not None and self.partner_b_id is not None
 
-    @discord.ui.button(
-        label="🔴 Join Red",
-        style=discord.ButtonStyle.danger,
-        custom_id="hand_join_team_a",
-    )
-    async def join_team_a(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
+    @discord.ui.button(label="🔴 Join Red", style=discord.ButtonStyle.danger, custom_id="hand_join_team_a")
+    async def join_team_a(self, interaction: discord.Interaction, button: discord.ui.Button):
         uid = interaction.user.id
         if uid in (self.captain_a_id, self.captain_b_id):
-            await interaction.response.send_message(
-                "Captains cannot join as partners!", ephemeral=True
-            )
+            await interaction.response.send_message("Captains cannot join as partners!", ephemeral=True)
             return
         if self.partner_a_id is not None:
-            await interaction.response.send_message(
-                "Team Red already has a partner!", ephemeral=True
-            )
+            await interaction.response.send_message("Team Red already has a partner!", ephemeral=True)
             return
         if uid == self.partner_b_id:
+            await interaction.response.send_message("You already joined Team Blue!", ephemeral=True)
+            return
+        if uid in self.active_players:
             await interaction.response.send_message(
-                "You already joined Team Blue!", ephemeral=True
+                "⚠️ You're already in an active match!", ephemeral=True
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        if not await _check_dm(interaction.user):
+            await interaction.followup.send(
+                "❌ **Your DMs are closed!** Please enable DMs from server members and try again.",
+                ephemeral=True,
             )
             return
 
@@ -187,33 +211,39 @@ class TagTeamLobbyView(discord.ui.View):
         self.partner_a_name = interaction.user.display_name
         button.label = f"✅ {interaction.user.display_name} (Red Partner)"
         button.disabled = True
-        await interaction.response.edit_message(view=self)
+        await interaction.edit_original_response(content="✅ DMs verified!")
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
 
         if self._is_ready():
             self.stop()
 
-    @discord.ui.button(
-        label="🔵 Join Blue",
-        style=discord.ButtonStyle.primary,
-        custom_id="hand_join_team_b",
-    )
-    async def join_team_b(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
+    @discord.ui.button(label="🔵 Join Blue", style=discord.ButtonStyle.primary, custom_id="hand_join_team_b")
+    async def join_team_b(self, interaction: discord.Interaction, button: discord.ui.Button):
         uid = interaction.user.id
         if uid in (self.captain_a_id, self.captain_b_id):
-            await interaction.response.send_message(
-                "Captains cannot join as partners!", ephemeral=True
-            )
+            await interaction.response.send_message("Captains cannot join as partners!", ephemeral=True)
             return
         if self.partner_b_id is not None:
-            await interaction.response.send_message(
-                "Team Blue already has a partner!", ephemeral=True
-            )
+            await interaction.response.send_message("Team Blue already has a partner!", ephemeral=True)
             return
         if uid == self.partner_a_id:
+            await interaction.response.send_message("You already joined Team Red!", ephemeral=True)
+            return
+        if uid in self.active_players:
             await interaction.response.send_message(
-                "You already joined Team Red!", ephemeral=True
+                "⚠️ You're already in an active match!", ephemeral=True
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        if not await _check_dm(interaction.user):
+            await interaction.followup.send(
+                "❌ **Your DMs are closed!** Please enable DMs from server members and try again.",
+                ephemeral=True,
             )
             return
 
@@ -221,23 +251,20 @@ class TagTeamLobbyView(discord.ui.View):
         self.partner_b_name = interaction.user.display_name
         button.label = f"✅ {interaction.user.display_name} (Blue Partner)"
         button.disabled = True
-        await interaction.response.edit_message(view=self)
+        await interaction.edit_original_response(content="✅ DMs verified!")
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
 
         if self._is_ready():
             self.stop()
 
-    @discord.ui.button(
-        label="Cancel",
-        style=discord.ButtonStyle.secondary,
-        custom_id="hand_cancel_tag",
-    )
-    async def cancel_button(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary, custom_id="hand_cancel_tag")
+    async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id not in (self.captain_a_id, self.captain_b_id):
-            await interaction.response.send_message(
-                "Only captains can cancel the lobby!", ephemeral=True
-            )
+            await interaction.response.send_message("Only captains can cancel the lobby!", ephemeral=True)
             return
 
         self.cancelled = True
@@ -253,28 +280,21 @@ class TagTeamLobbyView(discord.ui.View):
             if isinstance(child, discord.ui.Button):
                 child.disabled = True
                 child.style = discord.ButtonStyle.secondary
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
         self.stop()
 
 
 class HandStatsView(discord.ui.View):
-    """
-    A button attached below the main profile embed.
-    When clicked it fetches and shows the user's Hand PvP stats
-    as an ephemeral follow-up.
-    """
-
     def __init__(self, target_user: discord.User, timeout: float = 60.0):
         super().__init__(timeout=timeout)
         self.target_user = target_user
 
-    @discord.ui.button(
-        label="🤼 Hand Match Stats",
-        style=discord.ButtonStyle.secondary,
-        custom_id="hand_profile_stats",
-    )
-    async def show_hand_stats(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
+    @discord.ui.button(label="🤼 Hand Match Stats", style=discord.ButtonStyle.secondary, custom_id="hand_profile_stats")
+    async def show_hand_stats(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer(ephemeral=True)
         from db import db
 
