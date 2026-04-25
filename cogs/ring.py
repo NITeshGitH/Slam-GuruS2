@@ -4,6 +4,7 @@ from discord import app_commands
 import logging
 import random
 import asyncio
+import re
 from typing import cast, Optional
 from motor.motor_asyncio import AsyncIOMotorLatentCommandCursor, AsyncIOMotorCursor
 from datetime import datetime, timezone, timedelta
@@ -468,15 +469,28 @@ class Ring(commands.Cog):
         if current_round_data["round_num"] > 0 or current_round_data.get("status"):
             rounds_data.append(current_round_data)
 
-        def _hp_bar(hp, max_hp):
+        def _hp_bar(hp, max_hp, length=10):
             pct = max(0, hp) / max(1, max_hp)
-            filled = int(pct * 10)
+            filled = int(pct * length)
             if pct > 0.6:
-                return "\U0001f7e9" * filled + "\u2b1b" * (10 - filled)
+                return "🟩" * filled + "⬛" * (length - filled)
             elif pct > 0.3:
-                return "\U0001f7e8" * filled + "\u2b1b" * (10 - filled)
+                return "🟨" * filled + "⬛" * (length - filled)
             else:
-                return ("\U0001f7e5" * max(1, filled) + "\u2b1b" * (10 - filled)) if hp > 0 else "\U0001f7e5" * 10
+                return ("🟥" * max(1, filled) + "⬛" * (length - filled)) if hp > 0 else "🟥" * length
+
+        def _stm_bar(stm, length=8):
+            filled = max(0, min(length, int((stm / 100) * length)))
+            return "🟩" * filled + "⬛" * (length - filled)
+
+        def _parse_status_line(line):
+            hp_m = re.search(r'HP `[^`]*` (\d+)', line)
+            stm_m = re.search(r'STM `[^`]*` (\d+)', line)
+            mom_m = re.search(r'MOM `(🔥*)', line)
+            hp = int(hp_m.group(1)) if hp_m else 0
+            stm = int(stm_m.group(1)) if stm_m else 0
+            mom = len(mom_m.group(1)) if mom_m else 0
+            return hp, stm, mom
 
         batch_size = 3
         for i in range(0, len(rounds_data), batch_size):
@@ -485,7 +499,7 @@ class Ring(commands.Cog):
                 batch_message = None
                 for round_index, round_data in enumerate(batch):
                     embed = discord.Embed(
-                        title=f"`\U0001f94a Ring Match: {fighter1_name} vs. {fighter2_name}`",
+                        title=f"`🥊 Ring Match: {fighter1_name} vs. {fighter2_name}`",
                         color=discord.Color.from_rgb(220, 20, 60),
                         timestamp=datetime.now(timezone.utc)
                     )
@@ -497,18 +511,21 @@ class Ring(commands.Cog):
 
                         if current_round["round_num"] == 0 and current_round.get("status"):
                             f1, f2 = handler.fighter1, handler.fighter2
-                            bar1 = _hp_bar(f1.max_health, f1.max_health)
-                            bar2 = _hp_bar(f2.max_health, f2.max_health)
-                            mom1 = "\U0001f525" * f1.momentum + "\u26aa" * (5 - max(0, f1.momentum))
-                            mom2 = "\U0001f525" * f2.momentum + "\u26aa" * (5 - max(0, f2.momentum))
-                            env_line = ""
-                            s = current_round["status"]
-                            if "\U0001f3df" in s and "\u2014" in s:
-                                env_line = " \u2014 " + s.split("\u2014")[1].strip()
-                            field_name = f"`\u2694\ufe0f Opening Bell{env_line}`"
+                            max1, max2 = f1.max_health, f2.max_health
+                            bar1_hp = _hp_bar(max1, max1)
+                            bar2_hp = _hp_bar(max2, max2)
+                            stm1_bar = _stm_bar(100)
+                            stm2_bar = _stm_bar(100)
+                            field_name = "`⚔️ Initial Status`"
                             field_value = (
-                                f"**{fighter1_name}**\n`\u2764\ufe0f {f1.max_health}/{f1.max_health} {bar1}`\n`\u26a1 Stamina: {f1.stamina}/100 | \U0001f525 {mom1}`\n\n"
-                                f"**{fighter2_name}**\n`\u2764\ufe0f {f2.max_health}/{f2.max_health} {bar2}`\n`\u26a1 Stamina: {f2.stamina}/100 | \U0001f525 {mom2}`"
+                                f"**{fighter1_name}**\n"
+                                f"`❤️ HP: {max1}/{max1} {bar1_hp}`\n"
+                                f"`⚡ Stamina: 100/100 {stm1_bar}`\n"
+                                f"`🔥 Momentum: 0`\n\n"
+                                f"**{fighter2_name}**\n"
+                                f"`❤️ HP: {max2}/{max2} {bar2_hp}`\n"
+                                f"`⚡ Stamina: 100/100 {stm2_bar}`\n"
+                                f"`🔥 Momentum: 0`"
                             )
 
                         elif current_round["round_num"] > 0:
@@ -518,26 +535,33 @@ class Ring(commands.Cog):
                             if current_round["commentary"]:
                                 round_text += "\n"
                             for action in current_round["actions"]:
-                                cleaned = action.replace("`", "**").replace("chooses", "\u2192")
+                                cleaned = action.replace("`", "**").replace("chooses", "➜")
                                 round_text += f"{cleaned}\n"
                             if current_round["lockup"]:
                                 lockup = current_round["lockup"]
-                                prefix = "\u2705" if "wins" in lockup else "\U0001f4a5"
+                                prefix = "✅" if "wins" in lockup else "💥"
                                 round_text += f"\n{prefix} {lockup}\n"
                             if current_round["damage"]:
                                 round_text += "\n"
                                 for dmg in current_round["damage"]:
-                                    round_text += f"\U0001f4a2 {dmg}\n"
+                                    round_text += f"💢 {dmg}\n"
                             if current_round["status"] and "Status after" in current_round["status"]:
                                 status_lines = current_round["status"].split("\n")
-                                round_text += "\n`\U0001f4ca Status:`\n"
+                                round_text += "\n`📊 Status:`\n"
                                 for sl in status_lines[1:]:
                                     sl = sl.strip()
-                                    if sl:
+                                    if not sl:
+                                        continue
+                                    try:
+                                        name_part = sl.split("`")[1] if sl.startswith("`") else sl.split(":")[0].strip("`").strip()
+                                        hp, stm, mom = _parse_status_line(sl)
+                                        bar = _hp_bar(hp, handler.fighter1.max_health if name_part in fighter1_name else handler.fighter2.max_health)
+                                        round_text += f"`{name_part}: ❤️:{hp} {bar}|⚡:{stm}|🔥:{mom}`\n"
+                                    except Exception:
                                         round_text += f"`{sl}`\n"
                                 if "WINNER" not in str(current_round.get("status", "")) and "TIME LIMIT" not in str(current_round.get("status", "")):
-                                    round_text += "`\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500`"
-                            field_name = f"`\U0001f514 Round {current_round['round_num']}`"
+                                    round_text += "`----------------------------------------------`"
+                            field_name = f"`🔔 Round {current_round['round_num']}`"
                             field_value = round_text
 
                         if field_name and field_value:
@@ -550,14 +574,14 @@ class Ring(commands.Cog):
                                     winner_name = winner_text.split("WINNER: ")[1].replace("**", "").strip()
                                 except IndexError:
                                     winner_name = winner_text
-                                embed.add_field(name="`\U0001f3c6 Match Result`", value=f"**{winner_name}** has won the match!", inline=False)
+                                embed.add_field(name="`🏆 Match Result`", value=f"**{winner_name}** has won the match!", inline=False)
                             else:
-                                embed.add_field(name="`\u23f0 Match Result`", value="The match has ended due to time limit!", inline=False)
+                                embed.add_field(name="`⏰ Match Result`", value="The match has ended due to time limit!", inline=False)
 
                     if batch[0]["round_num"] == 0:
-                        embed.set_footer(text="Ring Match \u2022 Opening Bell")
+                        embed.set_footer(text="Ring Match • Opening Bell")
                     else:
-                        embed.set_footer(text=f"Ring Match \u2022 Round {batch[0]['round_num']}")
+                        embed.set_footer(text=f"Ring Match • Round {batch[0]['round_num']}")
 
                     channel = cast(discord.TextChannel, interaction.channel)
                     if round_index == 0:
