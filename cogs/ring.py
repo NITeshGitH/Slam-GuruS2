@@ -433,134 +433,138 @@ class Ring(commands.Cog):
             return "🟥" * filled + "⬛" * (length - filled)
 
     async def display_enhanced_battle_logs(self, interaction: discord.Interaction, round_logs, fighter1_name, fighter2_name, handler):
-        """Display battle logs with enhanced visual formatting"""
         current_round_data = {
-            "round_num": 0,
-            "actions": [],
-            "lockup": None,
-            "damage": [],
-            "status": None
+            "round_num": 0, "actions": [], "lockup": None,
+            "damage": [], "commentary": [], "status": None
         }
-        
         rounds_data = []
-        
+
         for log in round_logs:
-            if log.startswith("**Initial Status:**"):
+            if log.startswith("**Initial Status"):
                 current_round_data["status"] = log
                 rounds_data.append(current_round_data.copy())
-                current_round_data = {"round_num": 0, "actions": [], "lockup": None, "damage": [], "status": None}
+                current_round_data = {"round_num": 0, "actions": [], "lockup": None, "damage": [], "commentary": [], "status": None}
             elif log.startswith("**Round"):
                 if current_round_data["round_num"] > 0:
                     rounds_data.append(current_round_data.copy())
-                round_num = int(log.split("**Round ")[1].split("**")[0])
-                current_round_data = {"round_num": round_num, "actions": [], "lockup": None, "damage": [], "status": None}
+                try:
+                    round_num = int(log.split("**Round ")[1].split("**")[0])
+                except (IndexError, ValueError):
+                    round_num = 0
+                current_round_data = {"round_num": round_num, "actions": [], "lockup": None, "damage": [], "commentary": [], "status": None}
             elif "chooses" in log:
                 current_round_data["actions"].append(log)
-            elif "lock-up" in log or "Collision" in log:
+            elif "lock-up" in log or "Collision" in log or "Uneventful" in log:
                 current_round_data["lockup"] = log
-            elif "uses" in log and "damage" in log:
+            elif "dmg!" in log:
                 current_round_data["damage"].append(log)
             elif log.startswith("**Status after"):
                 current_round_data["status"] = log
             elif "WINNER" in log or "TIME LIMIT" in log:
                 current_round_data["status"] = log
-        
+            elif log.strip():
+                current_round_data["commentary"].append(log)
+
         if current_round_data["round_num"] > 0 or current_round_data.get("status"):
             rounds_data.append(current_round_data)
-        
+
+        def _hp_bar(hp, max_hp):
+            pct = max(0, hp) / max(1, max_hp)
+            filled = int(pct * 10)
+            if pct > 0.6:
+                return "\U0001f7e9" * filled + "\u2b1b" * (10 - filled)
+            elif pct > 0.3:
+                return "\U0001f7e8" * filled + "\u2b1b" * (10 - filled)
+            else:
+                return ("\U0001f7e5" * max(1, filled) + "\u2b1b" * (10 - filled)) if hp > 0 else "\U0001f7e5" * 10
+
         batch_size = 3
         for i in range(0, len(rounds_data), batch_size):
             batch = rounds_data[i:i+batch_size]
-            
             try:
                 batch_message = None
-                
                 for round_index, round_data in enumerate(batch):
                     embed = discord.Embed(
-                        title=f"`🥊 Ring Match: {fighter1_name} vs. {fighter2_name}`",
+                        title=f"`\U0001f94a Ring Match: {fighter1_name} vs. {fighter2_name}`",
                         color=discord.Color.from_rgb(220, 20, 60),
                         timestamp=datetime.now(timezone.utc)
                     )
-                    
-                    # Add all rounds up to current round_index
+
                     for idx in range(round_index + 1):
                         current_round = batch[idx]
                         field_name = ""
                         field_value = ""
 
-                        if current_round["round_num"] == 0 and "Initial Status" in str(current_round.get("status", "")):
-                            status_lines = current_round["status"].split("\n")
-                            if len(status_lines) >= 3:
-                                f1_stats, f2_stats = status_lines[1], status_lines[2]
-                                f1_hp, f1_stamina, f1_momentum = int(f1_stats.split("HP ")[1].split(",")[0]), int(f1_stats.split("Stamina ")[1].split(",")[0]), int(f1_stats.split("Momentum ")[1])
-                                f2_hp, f2_stamina, f2_momentum = int(f2_stats.split("HP ")[1].split(",")[0]), int(f2_stats.split("Stamina ")[1].split(",")[0]), int(f2_stats.split("Momentum ")[1])
-                                
-                                hp_bar_1, stamina_bar_1 = self.create_progress_bar(f1_hp, 1000, 10), self.create_progress_bar(f1_stamina, 100, 8)
-                                hp_bar_2, stamina_bar_2 = self.create_progress_bar(f2_hp, 1000, 10), self.create_progress_bar(f2_stamina, 100, 8)
-                                
-                                field_name = "`⚔️ Initial Status`"
-                                field_value = (
-                                    f"**{fighter1_name}**\n`❤️ HP: {f1_hp}/1000 {hp_bar_1}`\n`⚡ Stamina: {f1_stamina}/100 {stamina_bar_1}`\n`🔥 Momentum: {f1_momentum}`\n\n"
-                                    f"**{fighter2_name}**\n`❤️ HP: {f2_hp}/1000 {hp_bar_2}`\n`⚡ Stamina: {f2_stamina}/100 {stamina_bar_2}`\n`🔥 Momentum: {f2_momentum}`"
-                                )
+                        if current_round["round_num"] == 0 and current_round.get("status"):
+                            f1, f2 = handler.fighter1, handler.fighter2
+                            bar1 = _hp_bar(f1.max_health, f1.max_health)
+                            bar2 = _hp_bar(f2.max_health, f2.max_health)
+                            mom1 = "\U0001f525" * f1.momentum + "\u26aa" * (5 - max(0, f1.momentum))
+                            mom2 = "\U0001f525" * f2.momentum + "\u26aa" * (5 - max(0, f2.momentum))
+                            env_line = ""
+                            s = current_round["status"]
+                            if "\U0001f3df" in s and "\u2014" in s:
+                                env_line = " \u2014 " + s.split("\u2014")[1].strip()
+                            field_name = f"`\u2694\ufe0f Opening Bell{env_line}`"
+                            field_value = (
+                                f"**{fighter1_name}**\n`\u2764\ufe0f {f1.max_health}/{f1.max_health} {bar1}`\n`\u26a1 Stamina: {f1.stamina}/100 | \U0001f525 {mom1}`\n\n"
+                                f"**{fighter2_name}**\n`\u2764\ufe0f {f2.max_health}/{f2.max_health} {bar2}`\n`\u26a1 Stamina: {f2.stamina}/100 | \U0001f525 {mom2}`"
+                            )
 
                         elif current_round["round_num"] > 0:
-                            round_text = "\n"
-                            if current_round["actions"]:
-                                for action in current_round["actions"]:
-                                    round_text += f"{action.replace('`', '**').replace('chooses', '➜')}\n"
-                            
+                            round_text = ""
+                            for line in current_round["commentary"]:
+                                round_text += f"{line}\n"
+                            if current_round["commentary"]:
+                                round_text += "\n"
+                            for action in current_round["actions"]:
+                                cleaned = action.replace("`", "**").replace("chooses", "\u2192")
+                                round_text += f"{cleaned}\n"
                             if current_round["lockup"]:
-                                lockup = "✅ " + current_round["lockup"] if "wins" in current_round["lockup"] else "💥 " + current_round["lockup"]
-                                round_text += f"\n{lockup}\n"
-                            
+                                lockup = current_round["lockup"]
+                                prefix = "\u2705" if "wins" in lockup else "\U0001f4a5"
+                                round_text += f"\n{prefix} {lockup}\n"
                             if current_round["damage"]:
-                                round_text += "\n" + "\n".join([f"💢 {dmg}" for dmg in current_round["damage"]]) + "\n"
-                            
+                                round_text += "\n"
+                                for dmg in current_round["damage"]:
+                                    round_text += f"\U0001f4a2 {dmg}\n"
                             if current_round["status"] and "Status after" in current_round["status"]:
                                 status_lines = current_round["status"].split("\n")
-                                if len(status_lines) >= 3:
-                                    f1_stats, f2_stats = status_lines[1], status_lines[2]
-                                    try:
-                                        f1_hp, f1_stamina, f1_momentum = int(f1_stats.split("HP ")[1].split(",")[0]), int(f1_stats.split("Stamina ")[1].split(",")[0]), int(f1_stats.split("Momentum ")[1])
-                                        f2_hp, f2_stamina, f2_momentum = int(f2_stats.split("HP ")[1].split(",")[0]), int(f2_stats.split("Stamina ")[1].split(",")[0]), int(f2_stats.split("Momentum ")[1])
-                                        
-                                        hp_bar_1, hp_bar_2 = self.create_progress_bar(f1_hp, 1000, 10), self.create_progress_bar(f2_hp, 1000, 10)
-                                        
-                                        round_text += f"\n`📊 Status:`\n`{fighter1_name}: ❤️:{f1_hp} {hp_bar_1}|⚡:{f1_stamina}|🔥:{f1_momentum}`\n`{fighter2_name}: ❤️:{f2_hp} {hp_bar_2}|⚡:{f2_stamina}|🔥:{f2_momentum}`\n"
-                                        if "WINNER" not in str(current_round.get("status", "")) and "TIME LIMIT" not in str(current_round.get("status", "")):
-                                            round_text += "`----------------------------------------------`"
-                                    except (IndexError, ValueError):
-                                        pass
-                            
-                            field_name = f"`🔔 Round {current_round['round_num']}`"
+                                round_text += "\n`\U0001f4ca Status:`\n"
+                                for sl in status_lines[1:]:
+                                    sl = sl.strip()
+                                    if sl:
+                                        round_text += f"`{sl}`\n"
+                                if "WINNER" not in str(current_round.get("status", "")) and "TIME LIMIT" not in str(current_round.get("status", "")):
+                                    round_text += "`\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500`"
+                            field_name = f"`\U0001f514 Round {current_round['round_num']}`"
                             field_value = round_text
 
                         if field_name and field_value:
-                            embed.add_field(name=field_name, value=field_value, inline=False)
+                            embed.add_field(name=field_name, value=field_value[:1024], inline=False)
 
                         if current_round.get("status") and ("WINNER" in current_round["status"] or "TIME LIMIT" in current_round["status"]):
                             winner_text = current_round["status"]
                             if "WINNER" in winner_text:
-                                winner_name = winner_text.split("WINNER: ")[1].replace("**", "")
-                                embed.add_field(name="`🏆 Match Result`", value=f"**{winner_name}** has won the match!", inline=False)
+                                try:
+                                    winner_name = winner_text.split("WINNER: ")[1].replace("**", "").strip()
+                                except IndexError:
+                                    winner_name = winner_text
+                                embed.add_field(name="`\U0001f3c6 Match Result`", value=f"**{winner_name}** has won the match!", inline=False)
                             else:
-                                embed.add_field(name="`⏰ Match Result`", value="The match has ended due to time limit!", inline=False)
+                                embed.add_field(name="`\u23f0 Match Result`", value="The match has ended due to time limit!", inline=False)
 
-                    if batch[0]['round_num'] == 0:
-                        embed.set_footer(text="Ring Match • Opening Bell")
+                    if batch[0]["round_num"] == 0:
+                        embed.set_footer(text="Ring Match \u2022 Opening Bell")
                     else:
-                        embed.set_footer(text=f"Ring Match • Round {batch[0]['round_num']}")
-                    
-                    # Send first round, then edit to add subsequent rounds
+                        embed.set_footer(text=f"Ring Match \u2022 Round {batch[0]['round_num']}")
+
                     channel = cast(discord.TextChannel, interaction.channel)
                     if round_index == 0:
                         batch_message = await channel.send(embed=embed)
                     else:
                         if batch_message:
                             await batch_message.edit(embed=embed)
-                    
-                    # Sleep between rounds within the batch
                     if round_index < len(batch) - 1:
                         await asyncio.sleep(2)
 
@@ -573,7 +577,6 @@ class Ring(commands.Cog):
                     await channel.send("An error occurred while displaying match results.")
                 except discord.HTTPException:
                     pass
-
     async def calculate_trophy_change(self, is_win, user_ovr, opponent_ovr):
         """Calculate trophy change using database configuration."""
         return await ring_config.calculate_trophy_change(is_win, user_ovr, opponent_ovr) 

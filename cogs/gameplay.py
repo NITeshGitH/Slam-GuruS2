@@ -179,7 +179,7 @@ class GamePlay(commands.Cog):
 
         moves_count = sum(1 for move in challenger_card.get('moves', []) if move is not None)
         if moves_count < 5:
-            await interaction.followup.send(f"**Battle Canceled!**\n{challenger.mention}, your selected wrestler **{challenger_card['player_name']}** needs all 5 moves trained to be eligible for battle. You can train them using the `/train` command.", ephemeral=True)
+            await interaction.followup.send(f"**Battle Canceled!**\n{challenger.mention}, your selected wrestler **{challenger_card['player_name']}** needs all 5 moves trained to be eligible for battle. You can train them using the `/train` command.")
             return None, None
 
         # Opponent selection
@@ -200,7 +200,7 @@ class GamePlay(commands.Cog):
 
         moves_count = sum(1 for move in opponent_card.get('moves', []) if move is not None)
         if moves_count < 5:
-            await interaction.followup.send(f"**Battle Canceled!**\n{final_opponent.mention}, your selected wrestler **{opponent_card['player_name']}** needs all 5 moves trained to be eligible for battle. You can train them using the `/train` command.", ephemeral=True)
+            await interaction.followup.send(f"**Battle Canceled!**\n{final_opponent.mention}, your selected wrestler **{opponent_card['player_name']}** needs all 5 moves trained to be eligible for battle. You can train them using the `/train` command.")
             return None, None
 
         # Display selected cards
