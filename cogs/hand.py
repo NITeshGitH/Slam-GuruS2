@@ -301,7 +301,12 @@ def _build_turn_embed(
     return embed
 
 
-def _build_final_embed(match: MatchState, winner_name: str, result_type: str) -> discord.Embed:
+def _build_final_embed(
+    match: MatchState,
+    winner_name: str,
+    result_type: str,
+    winner_gif: Optional[str] = None,
+) -> discord.Embed:
     embed = discord.Embed(
         title="`🏆 MATCH OVER!`",
         color=COLOR_MATCH_OVER,
@@ -331,12 +336,26 @@ def _build_final_embed(match: MatchState, winner_name: str, result_type: str) ->
         value=f"Total Turns: **{match.total_turns}**",
         inline=False,
     )
-    gif_key = "pin_win" if result_type == "pin" else "auto_win"
-    gif_url = _misc_gif(gif_key)
-    if gif_url:
-        embed.set_image(url=gif_url)
+    if winner_gif:
+        embed.set_image(url=winner_gif)
+    else:
+        gif_key = "pin_win" if result_type == "pin" else "auto_win"
+        gif_url = _misc_gif(gif_key)
+        if gif_url:
+            embed.set_image(url=gif_url)
     embed.set_footer(text="Slam Guru • Hand PvP • GG!")
     return embed
+
+
+async def _get_winner_gif(winner_id: int, result_type: str) -> Optional[str]:
+    """Return the user's custom winner GIF if set, else None (fall back to pool)."""
+    try:
+        doc = await db.users.find_one({"user_id": str(winner_id)}, {"hand_winner_gif": 1})
+        if doc and isinstance(doc.get("hand_winner_gif"), str):
+            return doc["hand_winner_gif"]
+    except Exception:
+        pass
+    return None
 
 
 async def _record_match_result(
@@ -712,6 +731,70 @@ class Hand(commands.Cog):
         await interaction.response.send_message(
             "💡 Use the **⚔️ Join Match** button from the lobby embed to join a match!\n"
             "If no lobby is open, ask someone to run `/hand singles` or `/hand tag`.",
+            ephemeral=True,
+        )
+
+    @hand_group.command(name="setwinnergif", description="Set your personal winner GIF shown when you win a Hand Match.")
+    @check_maintenance()
+    @app_commands.describe(url="Direct URL to a GIF (must end with .gif or be from tenor/giphy/tenor.com).")
+    async def hand_set_winner_gif(self, interaction: discord.Interaction, url: str):
+        url = url.strip()
+        allowed = (
+            url.lower().endswith(".gif")
+            or "tenor.com" in url
+            or "giphy.com" in url
+            or "media.tenor.com" in url
+            or "media.discordapp.net" in url
+            or "cdn.discordapp.com" in url
+        )
+        if not allowed:
+            await interaction.response.send_message(
+                "❌ **Invalid URL.** Please provide a direct `.gif` link or a Tenor/Giphy URL.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        try:
+            await db.users.update_one(
+                {"user_id": str(interaction.user.id)},
+                {"$set": {"hand_winner_gif": url}},
+                upsert=True,
+            )
+        except Exception as e:
+            logger.error(f"[Hand] setwinnergif error for {interaction.user.id}: {e}")
+            await interaction.followup.send("❌ Failed to save your winner GIF. Try again later.", ephemeral=True)
+            return
+
+        embed = discord.Embed(
+            title="`🏆 Winner GIF Set!`",
+            description=(
+                "Your personal winner GIF has been saved.\n"
+                "It will be shown whenever you win a Hand Match!\n\n"
+                "Use `/hand clearwinnergif` to remove it."
+            ),
+            color=COLOR_MATCH_OVER,
+        )
+        embed.set_image(url=url)
+        embed.set_footer(text="Slam Guru • Hand PvP")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @hand_group.command(name="clearwinnergif", description="Remove your custom winner GIF and revert to the default.")
+    @check_maintenance()
+    async def hand_clear_winner_gif(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        try:
+            await db.users.update_one(
+                {"user_id": str(interaction.user.id)},
+                {"$unset": {"hand_winner_gif": ""}},
+            )
+        except Exception as e:
+            logger.error(f"[Hand] clearwinnergif error for {interaction.user.id}: {e}")
+            await interaction.followup.send("❌ Failed to clear your winner GIF.", ephemeral=True)
+            return
+
+        await interaction.followup.send(
+            "✅ Your custom winner GIF has been removed. The default pool will be used.",
             ephemeral=True,
         )
 
@@ -1266,7 +1349,13 @@ class Hand(commands.Cog):
                 winner_moves = move_counter.get(winner_player.user_id, {})
                 loser_moves  = move_counter.get(loser_player.user_id, {})
 
-                final_embed = _build_final_embed(match, match.winner_name or "Unknown", match.result_type or "unknown")
+                winner_gif = await _get_winner_gif(winner_player.user_id, match.result_type or "unknown")
+                final_embed = _build_final_embed(
+                    match,
+                    match.winner_name or "Unknown",
+                    match.result_type or "unknown",
+                    winner_gif=winner_gif,
+                )
                 await channel.send(embed=final_embed)
 
                 def _raw_line(p: PlayerState, mv: dict, is_winner: bool) -> str:

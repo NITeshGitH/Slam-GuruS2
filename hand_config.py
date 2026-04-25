@@ -74,6 +74,11 @@ MISC_GIFS: dict[str, list[str]] = {
     "timeout_forfeit": [
         "https://media.tenor.com/SkuIk5oJi10AAAAC/wwe-walkout.gif",
     ],
+    "escape": [
+        "https://tenor.com/view/wwe-pin-jey-uso-roman-reigns-gif-12537118418692795019",
+        "https://tenor.com/view/wwe-bwe-wrestlemania-41-finn-balor-impedindo-o-pinfall-gif-1960056365704914256",
+        "https://media.tenor.com/R1j6JVKrPcEAAAAC/wwe-escape.gif",
+    ],
 }
 
 # ── Embed Colour Palette ─────────────────────────────────────────────────────
