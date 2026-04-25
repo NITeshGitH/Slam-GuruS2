@@ -2,7 +2,7 @@ import discord
 import asyncio
 import random
 import logging
-from typing import Optional, List, Tuple, Dict
+from typing import Optional, List, Dict
 from .gameplay_utils import (
     CommentaryEngine,
     Fighter,
@@ -19,19 +19,13 @@ from .gameplay_utils import (
     STRATEGIES,
     INACTIVITY_PENALTY,
     INITIAL_MOVE_TIMEOUT,
+    LOCKUP_RULES,
+    create_progress_bar,
+    GameplayDatabaseService,
+    BaseBattleHandler,
 )
-from .gameplay_1v1 import GameplayDatabaseService
 
 logger = logging.getLogger(__name__)
-
-# --- Duplicated utilities (to avoid touching gameplay_1v1.py) ---
-LOCKUP_RULES = {"Strike": "Grapple", "Grapple": "Rest/Counter", "Rest/Counter": "Strike"}
-
-def create_progress_bar(current, max_val, length=10, filled_emoji="🟩", empty_emoji="⬜"):
-    if max_val <= 0: max_val = 1
-    percent = max(0.0, min(1.0, current / max_val))
-    filled_length = int(length * percent)
-    return filled_emoji * filled_length + empty_emoji * (length - filled_length)
 
 # --- Random events ---
 ROYAL_EVENTS = [
@@ -43,86 +37,26 @@ ROYAL_EVENTS = [
 ]
 
 
-class BattleRoyalHandler:
+class BattleRoyalHandler(BaseBattleHandler):
     def __init__(self, bot, interaction, teams_data, match_type, participants: Optional[set] = None):
-        self.bot = bot
-        self.ctx = interaction
+        super().__init__(bot, interaction)
         self.match_type = match_type
-        self.commentary = CommentaryEngine()
         self.participants = participants or set()
-        self.all_participants: List = []
-
-        # --- Result attributes (read by gameplay.py) ---
-        self.inactivity_outcome = False
-        self.inactivity_reason: Optional[str] = None
-        self.inactive_players: List[int] = []
-        self.forced_winner = None
         self.winner_user = None
         self.winner_fighter: Optional[Fighter] = None
-        self.placements: List[Fighter] = []  # Reverse order (last eliminated first)
+        self.placements: List[Fighter] = []
 
-        # --- Build fighters ---
         self.fighters: List[Fighter] = []
         for user, card in teams_data:
             self.all_participants.append(user)
-            fighter = Fighter(user, card)
-            self.fighters.append(fighter)
+            self.fighters.append(Fighter(user, card))
 
-        # Wrap in teams of 1 for Match compatibility
         solo_teams = [Team([f]) for f in self.fighters]
         self.match = Match(solo_teams, self.match_type)
 
-    # ──────────────────── Messaging helpers ────────────────────
-    async def _send(self, content=None, embed=None, view=None):
-        try:
-            return await self.ctx.channel.send(content=content, embed=embed, view=view)
-        except Exception as e:
-            logger.error(f"Failed to send channel message: {e}")
-
-    # ──────────────────── DM accessibility ────────────────────
-    async def _check_dm_accessibility(self) -> bool:
-        async def check(user):
-            try:
-                await user.send(
-                    embed=discord.Embed(description="Checking connection for Battle Royal...", color=discord.Color.green()),
-                    delete_after=1.0,
-                )
-                return True
-            except discord.Forbidden:
-                return False
-            except Exception:
-                return True
-
-        results = await asyncio.gather(*[check(u) for u in self.all_participants])
-        for user, ok in zip(self.all_participants, results):
-            if not ok:
-                await self._send(
-                    content=f"🚫 **Battle Canceled:** Cannot send DMs to {user.mention}."
-                )
-                return False
-        return True
-
-    # ──────────────────── Strategy selection ────────────────────
-    async def _setup_strategies(self):
-        async def get_strategy(user):
-            view = StrategySelectView(user.id)
-            try:
-                msg = await user.send("Choose your secret match strategy for the Battle Royal:", view=view)
-                view.message = msg
-                await view.wait()
-                return view.strategy
-            except discord.Forbidden:
-                return random.choice(["Chain Wrestler", "Aggressor", "Daredevil", "Powerhouse"])
-
-        strategies = await asyncio.gather(*[get_strategy(u) for u in self.all_participants])
+    def _assign_strategies(self, strategies):
         for fighter, strategy in zip(self.fighters, strategies):
             fighter.match_strategy = strategy
-
-        await self._send(embed=discord.Embed(
-            title="`🤫 Strategies Locked In`",
-            description="All fighters have secretly chosen their game plan!",
-            color=discord.Color.purple(),
-        ))
 
     # ──────────────────── Main run loop ────────────────────
     async def run(self):
@@ -587,51 +521,6 @@ class BattleRoyalHandler:
 
         self.match.update_crowd_level(5)
 
-    # ──────────────────── Simplified finisher ────────────────────
-    async def _resolve_finisher(self, attacker: Fighter, defender: Fighter) -> bool:
-        finisher_moves = attacker.card.get("moves", [])
-        if len(finisher_moves) < 5:
-            return False
-        finisher_move = finisher_moves[4]
-
-        f_damage, f_crit, _, _, _ = attacker.attack(
-            4, finisher_move, defender, self.match.environment, is_guarded=False
-        )
-
-        f_damage = int(f_damage * (1.0 + attacker.momentum * 0.05))
-        ovr_diff = attacker.card.get("ovr", 70) - defender.card.get("ovr", 70)
-        f_damage = int(f_damage * (1 + max(min(ovr_diff * 0.0075, 0.20), -0.20)))
-
-        defender.health -= f_damage
-
-        action_desc = self.commentary.get_move_commentary(attacker, defender, finisher_move, f_damage, f_crit, "win")
-        await self._send(embed=discord.Embed(
-            description=f"💥 {action_desc}", color=discord.Color.dark_red()
-        ))
-
-        # Stat check
-        attacker_power = attacker.stamina + (attacker.momentum * 20) + random.randint(0, 50)
-        defender_power = max(0, defender.health) + defender.stamina + random.randint(0, 30)
-
-        if attacker_power > defender_power or defender.health <= 0:
-            defender.health = 0
-            await self._send(embed=discord.Embed(
-                title="🚨 PIN SUCCESSFUL! 🚨",
-                description=f"**1... 2... 3!** {attacker.name} pins {defender.name} with the **{finisher_move['name']}**!",
-                color=discord.Color.from_rgb(220, 20, 60),
-            ))
-            return True
-        else:
-            penalty = int(defender.health * 0.10)
-            defender.health = max(1, defender.health - penalty)
-            attacker.momentum = 1
-            defender.momentum = 1
-            await self._send(embed=discord.Embed(
-                title="💥 KICK OUT!",
-                description=f"**{defender.name}** kicks out at 2! (-{penalty} HP)",
-                color=discord.Color.orange(),
-            ))
-            return False
 
     # ──────────────────── Embed builders ────────────────────
     def _status_embed(self, round_num, title=None):

@@ -289,7 +289,7 @@ class TagTeamLobbyView(discord.ui.View):
 
 
 class HandStatsView(discord.ui.View):
-    def __init__(self, target_user: discord.User, timeout: float = 60.0):
+    def __init__(self, target_user: discord.User | discord.Member, timeout: float = 60.0):
         super().__init__(timeout=timeout)
         self.target_user = target_user
 

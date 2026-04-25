@@ -1,84 +1,16 @@
 import discord
 import asyncio
 import random
-from functools import wraps
 import logging
-import traceback
 from typing import Optional
-from db import db
 from .gameplay_utils import (
-    CommentaryEngine, Fighter, Team, Match, MoveSelectView, StrategySelectView, ChainMoveSelectView, get_chain_probability,
-    STYLE_EMOJIS, TYPE_EMOJIS, STYLE_ADVANTAGE, INACTIVITY_PENALTY, is_high_risk_move, STRATEGIES, INITIAL_MOVE_TIMEOUT,
-    PIN_TIMEOUT
+    CommentaryEngine, Fighter, Team, Match, MoveSelectView, StrategySelectView, ChainMoveSelectView,
+    get_chain_probability, STYLE_EMOJIS, TYPE_EMOJIS, STYLE_ADVANTAGE, INACTIVITY_PENALTY,
+    is_high_risk_move, STRATEGIES, INITIAL_MOVE_TIMEOUT, PIN_TIMEOUT,
+    LOCKUP_RULES, create_progress_bar, GameplayDatabaseService, BaseBattleHandler
 )
 
-def create_progress_bar(current, max_val, length=10, filled_emoji="🟩", empty_emoji="⬜"):
-    """Creates a text-based progress bar."""
-    if max_val <= 0: max_val = 1
-    percent = max(0.0, min(1.0, current / max_val))
-    filled_length = int(length * percent)
-    return filled_emoji * filled_length + empty_emoji * (length - filled_length)
-
 logger = logging.getLogger(__name__)
-
-# Approach Lock-up rules
-LOCKUP_RULES = {"Strike": "Grapple", "Grapple": "Rest/Counter", "Rest/Counter": "Strike"}
-
-def with_database_retry(max_retries=3, retry_delay=1.0):
-    def decorator(func):
-        @wraps(func)
-        async def wrapper(*args, **kwargs):
-            for attempt in range(max_retries):
-                try:
-                    return await func(*args, **kwargs)
-                except Exception as e:
-                    if attempt < max_retries - 1:
-                        logger.warning(f"Database operation failed, retrying ({attempt + 1}/{max_retries}): {e}")
-                        await asyncio.sleep(retry_delay)
-                    else:
-                        logger.error(f"Database operation failed after {max_retries} attempts: {e}")
-                        logger.error(traceback.format_exc())
-                        raise
-        return wrapper
-    return decorator
-
-class GameplayDatabaseService:
-    @staticmethod
-    @with_database_retry()
-    async def get_user_data(user_id): # type: ignore
-        return await db.users.find_one({"user_id": str(user_id)})
-
-    @staticmethod
-    @with_database_retry()
-    async def update_battle_stats(user_id, is_winner, coins_reward):
-        """Update user battle stats using the root-level fields."""
-        if is_winner:
-            update_query = {
-                "$inc": {
-                    "battles_won": 1,
-                    "balance": coins_reward,
-                    "battle_streak": 1
-                }
-            }
-        else:
-            update_query = {
-                "$inc": {
-                    "battles_lost": 1,
-                    "balance": coins_reward
-                },
-                "$set": {"battle_streak": 0}
-            }
-        await db.users.update_one(
-            {"user_id": str(user_id)}, update_query, upsert=True
-        )
-
-    @staticmethod
-    @with_database_retry()
-    async def apply_inactivity_penalty(user_id, penalty_amount: int):
-        await db.users.update_one(
-            {"user_id": str(user_id)},
-            {"$inc": {"balance": -abs(penalty_amount)}}
-        )
 
 
 class PinView(discord.ui.View):
@@ -136,29 +68,28 @@ class PinView(discord.ui.View):
             await interaction.response.send_message("Only the defender can kick out!", ephemeral=True)
 
 
-class BattleRoundHandler:
+class BattleRoundHandler(BaseBattleHandler):
     def __init__(self, bot, interaction, user1, user2, card1, card2, match_type="1v1"):
-        self.bot = bot
-        self.ctx = interaction
+        super().__init__(bot, interaction)
         self.user1 = user1
         self.user2 = user2
-        self.participants = {user1.id, user2.id}  # Track participants for maintenance mode
+        self.all_participants = [user1, user2]
         self.fighter1 = Fighter(user1, card1)
         self.fighter2 = Fighter(user2, card2)
-        self.commentary = CommentaryEngine()
         self.round_num = 1
         self.match_type = match_type
         self.visual_effects = []
         self.match = Match([Team([self.fighter1]), Team([self.fighter2])], self.match_type)
-        self.inactivity_outcome = False
         self.inactivity_reason = None
         self.inactive_players = []
-        self.forced_winner = None
         self._active_views = {}
-        # New attributes for the redesigned logic
         self.pin_mini_game_active = False
         self.pin_attacker_inputs = 0
         self.pin_defender_inputs = 0
+
+    def _assign_strategies(self, strategies):
+        self.fighter1.match_strategy = strategies[0]
+        self.fighter2.match_strategy = strategies[1]
 
     async def _send_channel_message(self, content=None, embed=None, view=None):
         """Helper to send messages to the channel instead of as a followup."""
@@ -166,65 +97,6 @@ class BattleRoundHandler:
             return await self.ctx.channel.send(content=content, embed=embed, view=view)
         except Exception as e:
             logger.error(f"Failed to send channel message: {e}")
-
-    async def _check_dm_accessibility(self):
-        """Checks if both players can receive DMs before starting."""
-        async def check_user(user):
-            try:
-                await user.send(embed=discord.Embed(description="Checking connection for battle...", color=discord.Color.green()), delete_after=1.0)
-                return True
-            except discord.Forbidden:
-                return False
-            except Exception:
-                return True # Assume okay if other error (e.g. network), let it fail later if needed
-
-        can_dm1, can_dm2 = await asyncio.gather(check_user(self.user1), check_user(self.user2))
-
-        if not can_dm1:
-            await self._send_channel_message(content=f"🚫 **Battle Canceled:** I cannot send DMs to {self.user1.mention}. Please enable DMs from server members.")
-            return False
-        if not can_dm2:
-            await self._send_channel_message(content=f"🚫 **Battle Canceled:** I cannot send DMs to {self.user2.mention}. Please enable DMs from server members.")
-            return False
-        
-        return True
-
-    async def _setup_strategies(self):
-        """Sends DMs to players to select their match strategy."""
-        async def get_strategy(user):
-            view = StrategySelectView(user.id)
-            try:
-                try:
-                    msg = await user.send("Choose your secret match strategy for this battle:", view=view)
-                except discord.Forbidden:
-                    await self.ctx.channel.send(f"{user.mention}, I can't send you a DM. Please check your privacy settings.")
-                    return None # Indicate failure
-                view.message = msg
-                await view.wait()
-                return view.strategy
-            except discord.Forbidden:
-                logger.warning(f"Cannot DM {user.display_name} for strategy selection. Assigning random.")
-                return random.choice(["Chain Wrestler", "Aggressor", "Daredevil", "Powerhouse"])
-
-        strategy1, strategy2 = await asyncio.gather(
-            get_strategy(self.user1),
-            get_strategy(self.user2)
-        )
-        if not strategy1:
-            await self._send_channel_message(content=f"Could not send a DM to {self.user1.mention} for strategy selection. A random strategy has been assigned.")
-        if not strategy2:
-            await self._send_channel_message(content=f"Could not send a DM to {self.user2.mention} for strategy selection. A random strategy has been assigned.")
-        self.fighter1.match_strategy = strategy1
-        self.fighter2.match_strategy = strategy2
-
-        # Announce that strategies have been chosen, but not what they are
-        await self._send_channel_message(
-            embed=discord.Embed(
-                title="`🤫 Strategies Locked In`",
-                description="Both competitors have secretly chosen their game plan for the match!",
-                color=discord.Color.purple()
-            )
-        )
 
     async def _run_pin_mini_game(self, attacker: Fighter, defender: Fighter):
         """Manages the new pin/submission mini-game."""
@@ -326,28 +198,11 @@ class BattleRoundHandler:
         await self.send_battle_end_dms()
 
     async def send_battle_end_dms(self):
-        """Notifies both players via DM that the battle has concluded."""
-        end_message = (
+        await self._dm_participants(
             f"**⚔️ Battle End! ⚔️**\n\n"
             f"The battle between `{self.fighter1.name}` and `{self.fighter2.name}` has ended.\n"
             f"Check the results in the {self.ctx.channel.mention} channel!"
         )
-        try:
-            await self.user1.send(end_message)
-        except discord.Forbidden:
-            logger.warning(f"Could not send battle end DM to {self.user1.name} ({self.user1.id}). They may have DMs disabled.")
-            try:
-                await self.ctx.channel.send(f"Could not send a DM to {self.user1.mention}. Please check your privacy settings to allow DMs from server members.", ephemeral=True)
-            except Exception as e:
-                logger.error(f"Failed to send DM failure notice to channel for user {self.user1.id}: {e}")
-        try:
-            await self.user2.send(end_message)
-        except discord.Forbidden:
-            logger.warning(f"Could not send battle end DM to {self.user2.name} ({self.user2.id}). They may have DMs disabled.")
-            try:
-                await self.ctx.channel.send(f"Could not send a DM to {self.user2.mention}. Please check your privacy settings to allow DMs from server members.", ephemeral=True)
-            except Exception as e:
-                logger.error(f"Failed to send DM failure notice to channel for user {self.user2.id}: {e}")
 
     async def send_battle_start(self):
         embed = discord.Embed(

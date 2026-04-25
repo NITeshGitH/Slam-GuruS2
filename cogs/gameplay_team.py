@@ -3,7 +3,6 @@ import asyncio
 import random
 import logging
 from typing import Optional, List, Tuple
-from functools import wraps
 from .gameplay_utils import (
     CommentaryEngine,
     Fighter,
@@ -20,41 +19,26 @@ from .gameplay_utils import (
     STRATEGIES,
     INACTIVITY_PENALTY,
     INITIAL_MOVE_TIMEOUT,
+    LOCKUP_RULES,
+    create_progress_bar,
+    GameplayDatabaseService,
+    BaseBattleHandler,
 )
-from .gameplay_1v1 import GameplayDatabaseService
 
 logger = logging.getLogger(__name__)
 
-# --- Duplicated utilities (to avoid touching gameplay_1v1.py) ---
-LOCKUP_RULES = {"Strike": "Grapple", "Grapple": "Rest/Counter", "Rest/Counter": "Strike"}
 
-def create_progress_bar(current, max_val, length=10, filled_emoji="🟩", empty_emoji="⬜"):
-    if max_val <= 0: max_val = 1
-    percent = max(0.0, min(1.0, current / max_val))
-    filled_length = int(length * percent)
-    return filled_emoji * filled_length + empty_emoji * (length - filled_length)
-
-
-class TeamBattleHandler:
+class TeamBattleHandler(BaseBattleHandler):
     def __init__(self, bot, interaction, teams_data, match_type, team_orders=None, participants: Optional[set] = None):
-        self.bot = bot
-        self.ctx = interaction
+        super().__init__(bot, interaction)
         self.teams_data = teams_data
         self.match_type = match_type
-        self.commentary = CommentaryEngine()
         self.team_orders = team_orders
         self.participants = participants or set()
         self._active_views = {}
-        self.all_participants: List = []
 
-        # --- Result attributes (read by gameplay.py) ---
-        self.inactivity_outcome = False
-        self.inactivity_reason: Optional[str] = None
-        self.inactive_players: List[int] = []
-        self.forced_winner = None  # Set to a User obj if one side forfeits
         self.winning_team_index: Optional[int] = None
 
-        # --- Build teams ---
         self.teams: List[Team] = []
         for i, team_data in enumerate(self.teams_data):
             fighters = []
@@ -62,7 +46,6 @@ class TeamBattleHandler:
                 ordered_team_data = [team_data[j] for j in self.team_orders[i]]
             else:
                 ordered_team_data = team_data
-
             for user, card in ordered_team_data:
                 self.all_participants.append(user)
                 fighters.append(Fighter(user, card))
@@ -70,66 +53,23 @@ class TeamBattleHandler:
 
         self.match = Match(self.teams, self.match_type)
 
-    # ──────────────────── Messaging helpers ────────────────────
-    async def _send_channel_message(self, content=None, embed=None, view=None):
-        """Send messages to the channel directly (not as followup)."""
-        try:
-            return await self.ctx.channel.send(content=content, embed=embed, view=view)
-        except Exception as e:
-            logger.error(f"Failed to send channel message: {e}")
-
-    # ──────────────────── DM accessibility ────────────────────
-    async def _check_dm_accessibility(self) -> bool:
-        async def check_user(user):
-            try:
-                await user.send(
-                    embed=discord.Embed(description="Checking connection for battle...", color=discord.Color.green()),
-                    delete_after=1.0,
-                )
-                return True
-            except discord.Forbidden:
-                return False
-            except Exception:
-                return True
-
-        results = await asyncio.gather(*[check_user(u) for u in self.all_participants])
-        for user, ok in zip(self.all_participants, results):
-            if not ok:
-                await self._send_channel_message(
-                    content=f"🚫 **Battle Canceled:** I cannot send DMs to {user.mention}. Please enable DMs from server members."
-                )
-                return False
-        return True
-
-    # ──────────────────── Strategy selection ────────────────────
-    async def _setup_strategies(self):
-        async def get_strategy(user):
-            view = StrategySelectView(user.id)
-            try:
-                msg = await user.send("Choose your secret match strategy for this battle:", view=view)
-                view.message = msg
-                await view.wait()
-                return view.strategy
-            except discord.Forbidden:
-                logger.warning(f"Cannot DM {user.display_name} for strategy. Assigning random.")
-                return random.choice(["Chain Wrestler", "Aggressor", "Daredevil", "Powerhouse"])
-
-        strategies = await asyncio.gather(*[get_strategy(u) for u in self.all_participants])
+    def _assign_strategies(self, strategies):
         idx = 0
         for team in self.teams:
             for fighter in team.fighters:
                 fighter.match_strategy = strategies[idx]
                 idx += 1
 
-        await self._send_channel_message(
-            embed=discord.Embed(
-                title="`🤫 Strategies Locked In`",
-                description="All competitors have secretly chosen their game plan!",
-                color=discord.Color.purple(),
-            )
+    async def send_battle_end_dms(self):
+        team1_names = " & ".join([f"`{f.name}`" for f in self.teams[0].fighters])
+        team2_names = " & ".join([f"`{f.name}`" for f in self.teams[1].fighters])
+        await self._dm_participants(
+            f"**⚔️ {self.match_type.upper()} Battle End! ⚔️**\n\n"
+            f"The match between Team 1 ({team1_names}) and Team 2 ({team2_names}) has ended.\n"
+            f"Check the results in the {self.ctx.channel.mention} channel!"
         )
 
-    # ──────────────────── Main run loop ────────────────────
+    # ── Main run loop ──────────────────────────────────────
     async def run(self):
         if not await self._check_dm_accessibility():
             self.inactivity_outcome = True
@@ -208,22 +148,6 @@ class TeamBattleHandler:
         except Exception as e:
             logger.error(f"Failed to send battle start message: {e}")
 
-    # ──────────────────── Battle end DMs ────────────────────
-    async def send_battle_end_dms(self):
-        team1_names = " & ".join([f"`{f.name}`" for f in self.teams[0].fighters])
-        team2_names = " & ".join([f"`{f.name}`" for f in self.teams[1].fighters])
-
-        end_message = (
-            f"**⚔️ {self.match_type.upper()} Battle End! ⚔️**\n\n"
-            f"The match between Team 1 ({team1_names}) and Team 2 ({team2_names}) has ended.\n"
-            f"Check the results in the {self.ctx.channel.mention} channel!"
-        )
-        for user in self.all_participants:
-            try:
-                await user.send(end_message)
-            except discord.Forbidden:
-                logger.warning(f"Could not send battle end DM to {user.name} ({user.id}).")
-
     # ──────────────────── Single round ────────────────────
     async def _battle_round(self, round_num):
         # --- Boosters in rounds 2-3 ---
@@ -272,7 +196,7 @@ class TeamBattleHandler:
                 try:
                     msg = await fighter.user.send(embed=embed, view=view)
                 except discord.Forbidden:
-                    await self.ctx.channel.send(f"{fighter.user.mention}, I can't send you a DM. Please check your privacy settings.")
+                    await self._send_channel_message(f"{fighter.user.mention}, I can't send you a DM. Please check your privacy settings.")
                     raise
                 view.message = msg
                 await view.wait()
@@ -691,67 +615,11 @@ class TeamBattleHandler:
         await self._send_round_end(round_num, booster_messages)
 
     async def _send_round_end(self, round_num, booster_messages=None):
-        """Send the status embed at the end of a round."""
         try:
-            any_ko = any(
-                (af := team.active_fighter()) is not None and af.health <= 0
-                for team in self.teams
-            )
             title = "`🔔 FINAL STATUS`" if self.match.is_over() else f"`🔔 ROUND {round_num} STATUS`"
             await self._send_channel_message(embed=self._status_embed(round_num, title=title))
         except Exception:
             pass
-
-    # ──────────────────── Simplified finisher ────────────────────
-    async def _resolve_finisher(self, attacker: Fighter, defender: Fighter) -> bool:
-        """Auto-resolve finisher without pin mini-game. Returns True if match-ending."""
-        finisher_moves = attacker.card.get("moves", [])
-        if len(finisher_moves) < 5:
-            return False
-        finisher_move = finisher_moves[4]
-
-        f_damage, f_crit, _, _, _ = attacker.attack(
-            4, finisher_move, defender, self.match.environment, is_guarded=False
-        )
-        
-        # Momentum + OVR scaling
-        momentum_mod = 1.0 + (attacker.momentum * 0.05)
-        f_damage = int(f_damage * momentum_mod)
-        ovr_diff = attacker.card.get("ovr", 70) - defender.card.get("ovr", 70)
-        ovr_mod = max(min(ovr_diff * 0.0075, 0.20), -0.20)
-        f_damage = int(f_damage * (1 + ovr_mod))
-
-        defender.health -= f_damage
-
-        # Commentary
-        action_desc = self.commentary.get_move_commentary(attacker, defender, finisher_move, f_damage, f_crit, "win")
-        await self._send_channel_message(embed=discord.Embed(
-            description=f"💥 {action_desc}", color=discord.Color.dark_red()
-        ))
-
-        # Simplified pin resolve: stat check
-        attacker_power = attacker.stamina + (attacker.momentum * 20) + random.randint(0, 50)
-        defender_power = max(0, defender.health) + defender.stamina + random.randint(0, 30)
-
-        if attacker_power > defender_power or defender.health <= 0:
-            defender.health = 0
-            await self._send_channel_message(embed=discord.Embed(
-                title="🚨 PIN SUCCESSFUL! 🚨",
-                description=f"**1... 2... 3! IT'S OVER!** {attacker.name} pins {defender.name} with the **{finisher_move['name']}**!",
-                color=discord.Color.from_rgb(220, 20, 60),
-            ))
-            return True
-        else:
-            penalty = int(defender.health * 0.10)
-            defender.health = max(1, defender.health - penalty)
-            attacker.momentum = 1
-            defender.momentum = 1
-            await self._send_channel_message(embed=discord.Embed(
-                title="💥 KICK OUT!",
-                description=f"**{defender.name}** kicks out at 2! The match continues! (-{penalty} HP)",
-                color=discord.Color.orange(),
-            ))
-            return False
 
     # ──────────────────── Embed builders ────────────────────
     def _status_embed(self, round_num, title=None):

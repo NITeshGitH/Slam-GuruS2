@@ -2,7 +2,7 @@ import asyncio
 import logging
 import random
 import traceback
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from typing import Any, Dict, List, Optional, cast
 from pymongo.results import UpdateResult
@@ -232,6 +232,17 @@ class Packs(commands.Cog):
 
         await interaction.response.defer(thinking=True)
 
+        loading_steps = [
+            ("🔄 Checking inventory...", 0.6),
+            ("📦 Preparing your pack...", 0.6),
+            ("⚡ Selecting cards...", 0.8),
+        ]
+        loading_embed = discord.Embed(color=discord.Color.purple())
+        for msg, delay in loading_steps:
+            loading_embed.description = msg
+            await interaction.edit_original_response(embed=loading_embed)
+            await asyncio.sleep(delay)
+
         user_data = await PackDatabaseService.get_user_data(user_id)
         if not user_data:
             await interaction.followup.send("You don't have an account. Use `/reset` to create one.", ephemeral=True)
@@ -275,6 +286,7 @@ class Packs(commands.Cog):
             color=discord.Color.purple()
         )
         embed.set_footer(text="All cards will be revealed at once and added to your collection")
+        embed.timestamp = datetime.now(timezone.utc)
         message = await interaction.followup.send(embed=embed, view=view)
         view.message = message
 

@@ -3,43 +3,23 @@ from discord.ext import commands
 from discord import app_commands
 from cogs.leaderboard import LeaderboardDatabaseService
 from db import db
-from config import check_rate_limit
+from utilss.bot_utils import with_database_retry, safe_send, check_rate_and_reply, stamped_embed
+from utilss.checks import check_maintenance
 import logging
 import traceback
-import asyncio
-from functools import wraps
-from utilss.checks import check_maintenance
 from typing import Optional
 from cogs.ring import get_league_info
 from utilss.activity import get_title, get_next_title
-from datetime import datetime
+from datetime import datetime, timezone
 from views.hand_views import HandStatsView
 
 logger = logging.getLogger(__name__)
 COMMAND_COOLDOWN = 3
 
-def with_database_retry(max_retries=3, retry_delay=1.0):
-    def decorator(func):
-        @wraps(func)
-        async def wrapper(*args, **kwargs):
-            for attempt in range(max_retries):
-                try:
-                    return await func(*args, **kwargs)
-                except Exception as e:
-                    if attempt < max_retries - 1:
-                        logger.warning(f"DB operation failed, retrying ({attempt+1}/{max_retries}): {e}")
-                        await asyncio.sleep(retry_delay)
-                    else:
-                        logger.error(f"DB operation failed after {max_retries} attempts: {e}")
-                        logger.error(traceback.format_exc())
-                        raise
-        return wrapper
-    return decorator
-
 class ProfileDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id): # type: ignore
+    async def get_user_data(user_id):
         return await db.users.find_one({"user_id": user_id})
 
 class Profile(commands.Cog):
@@ -51,15 +31,10 @@ class Profile(commands.Cog):
     @app_commands.describe(user="Optional: The user whose profile you want to view (defaults to yourself)")
     async def profile(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         user_id = str(interaction.user.id)
-
+        target_user = user or interaction.user
+        if not await check_rate_and_reply(interaction, user_id, "profile", 1, COMMAND_COOLDOWN):
+            return
         try:
-            target_user = user or interaction.user
-            # Rate limiting
-            if not await check_rate_limit(user_id, "profile", 1, COMMAND_COOLDOWN):
-                await interaction.response.send_message("Please wait before using this command again.", ephemeral=True)
-                logger.warning(f"Rate limit hit for {user_id}")
-                return
-
             await interaction.response.defer(thinking=True)
 
             target_user_id = str(target_user.id)
@@ -111,15 +86,13 @@ class Profile(commands.Cog):
             else:
                 form_str = "No matches yet"
 
-            embed = discord.Embed(
-                description=(
-                    f"**{current_title['name']}**"
-                    + (
-                        f" → *{next_title['ring_wins'] - ring_wins} wins to {next_title['name']}*"
-                        if next_title else ""
-                    )
-                ),
-                color=discord.Color.gold(),
+            embed = stamped_embed(color=discord.Color.gold())
+            embed.description = (
+                f"**{current_title['name']}**"
+                + (
+                    f" → *{next_title['ring_wins'] - ring_wins} wins to {next_title['name']}*"
+                    if next_title else ""
+                )
             )
             embed.set_author(
                 name=f"{target_user.display_name}'s Slam Guru Profile",
@@ -173,15 +146,8 @@ class Profile(commands.Cog):
             logger.info(f"Profile displayed for {target_user_id} by {user_id}")
 
         except Exception as e:
-            logger.error(f"Error in profile command: {e}")
-            logger.error(traceback.format_exc())
-            try:
-                await interaction.followup.send("An error occurred. Please try again later.", ephemeral=True)
-            except:
-                try:
-                    await interaction.response.send_message("An error occurred. Please try again later.", ephemeral=True)
-                except:
-                    pass
+            logger.error(f"Error in profile command: {e}\n{traceback.format_exc()}")
+            await safe_send(interaction, "An error occurred. Please try again later.", ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(Profile(bot))

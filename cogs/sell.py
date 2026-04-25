@@ -2,12 +2,11 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 from db import db
-from config import active_sell_transactions, check_rate_limit
+from config import active_sell_transactions
 from views.sell_view import SellCardView, MultipleCardSellView
+from utilss.bot_utils import with_database_retry, safe_send, check_rate_and_reply, stamped_embed
 import logging
 import traceback
-import asyncio
-from functools import wraps
 from typing import cast
 from motor.motor_asyncio import AsyncIOMotorCursor
 from datetime import datetime, timedelta
@@ -17,35 +16,16 @@ logger = logging.getLogger(__name__)
 COMMAND_COOLDOWN = 5
 CACHE_DURATION_HOURS = 1
 
-def with_database_retry(max_retries=3, retry_delay=1.0):
-    def decorator(func):
-        @wraps(func)
-        async def wrapper(*args, **kwargs):
-            for attempt in range(max_retries):
-                try:
-                    return await func(*args, **kwargs)
-                except Exception as e:
-                    if attempt < max_retries - 1:
-                        logger.warning(f"Database operation failed, retrying ({attempt+1}/{max_retries}): {e}")
-                        await asyncio.sleep(retry_delay)
-                    else:
-                        logger.error(f"Database operation failed after {max_retries} attempts: {e}")
-                        logger.error(traceback.format_exc())
-                        raise
-        return wrapper
-    return decorator
 
 class SellDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id): # type: ignore
-        """Get user data with retry mechanism"""
+    async def get_user_data(user_id):
         return await db.users.find_one({"user_id": user_id})
 
     @staticmethod
     @with_database_retry()
-    async def fetch_all_cards(): # type: ignore
-        """Fetch all cards from the database"""
+    async def fetch_all_cards():
         cursor = cast(AsyncIOMotorCursor, await db.cards.find())
         return await cursor.to_list(length=None)
 
@@ -81,16 +61,9 @@ class Sell(commands.Cog):
     @app_commands.command(name="sell", description="Sell a superstar card from your collection for coins.")
     async def sell(self, interaction: discord.Interaction, player: str):
         user_id = str(interaction.user.id)
-
+        if not await check_rate_and_reply(interaction, user_id, "sell", 1, COMMAND_COOLDOWN):
+            return
         try:
-            if not await check_rate_limit(user_id, "sell", 1, COMMAND_COOLDOWN):
-                await interaction.response.send_message(
-                    f"Please wait before using this command again.",
-                    ephemeral=True
-                )
-                logger.warning(f"Rate limit hit for user {user_id} on sell command")
-                return
-
             await interaction.response.defer(thinking=True)
 
             if user_id in active_sell_transactions:
@@ -177,23 +150,9 @@ class Sell(commands.Cog):
                 pass # The view timeout or completion will handle removing the transaction
 
         except Exception as e:
-            logger.error(f"Error in sell command: {e}")
-            logger.error(traceback.format_exc())
-            try:
-                await interaction.followup.send(
-                    "An error occurred while processing your request. Please try again later.",
-                    ephemeral=True
-                )
-            except:
-                try:
-                    await interaction.response.send_message(
-                        "An error occurred while processing your request. Please try again later.",
-                        ephemeral=True
-                    )
-                except:
-                    pass # If we can't even send an error, there's nothing more to do.
+            logger.error(f"Error in sell command: {e}\n{traceback.format_exc()}")
+            await safe_send(interaction, "An error occurred while processing your request. Please try again later.", ephemeral=True)
         finally:
-            # Final check to ensure the user is removed from the transaction set in case of any failure.
             if user_id in active_sell_transactions:
                 active_sell_transactions.remove(user_id)
 

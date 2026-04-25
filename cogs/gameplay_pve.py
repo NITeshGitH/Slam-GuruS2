@@ -1,7 +1,9 @@
 import random
-from .gameplay_utils import Fighter, CommentaryEngine, STYLE_ADVANTAGE
+from .gameplay_utils import Fighter, CommentaryEngine, STYLE_ADVANTAGE, LOCKUP_RULES, ENVIRONMENTS, create_progress_bar
 from ai_decision_making import SmartPVEAI
 import logging
+
+MAX_PVE_ROUNDS = 25
 
 logger = logging.getLogger(__name__)
 
@@ -21,42 +23,50 @@ class RingBattleHandler:
 
         self.fighter1 = Fighter(user1, card1)
         self.fighter2 = Fighter(ai_user, ai_opponent_card)
+        self.environment = random.choice(ENVIRONMENTS)
 
-        # Create AI controllers for both fighters for a full simulation
+        # Apply environment effects once at start
+        for f in (self.fighter1, self.fighter2):
+            if self.environment["effect"] == "damage_boost":
+                f.damage_boost *= self.environment["multiplier"]
+            elif self.environment["effect"] == "critical_chance":
+                f.critical_chance *= self.environment["multiplier"]
+
         self.player_ai_controller = SmartPVEAI(self.fighter1)
         self.ai_controller = SmartPVEAI(self.fighter2)
 
     async def run_simulation(self):
-        """Runs the battle simulation using the new momentum system"""
         round_logs = []
         round_num = 1
 
-        # Initial status
         round_logs.append(self._get_status_text(0))
 
-        while (self.fighter1.health > 0 and self.fighter2.health > 0 and
-               not self._check_for_winner()):
-
+        while (self.fighter1.health > 0 and self.fighter2.health > 0
+               and not self._check_for_winner()
+               and round_num <= MAX_PVE_ROUNDS):
             round_result = await self.simulate_round(round_num)
             round_logs.extend(round_result)
             round_num += 1
 
-        # Add final result
-        winner = self._get_winner() # Check for KO winner first
-        if not winner: # If no KO, decide by health
-            if self.fighter1.health > self.fighter2.health:
-                winner = self.fighter1
-            else:
-                winner = self.fighter2
-        if winner: # Now announce the winner
-            round_logs.append(f"🏆 **WINNER: {winner.name}**")
-        else:
-            round_logs.append("⏰ **MATCH ENDED - TIME LIMIT**")
+        if round_num > MAX_PVE_ROUNDS and not self._check_for_winner():
+            round_logs.append(f"⏰ **TIME LIMIT ({MAX_PVE_ROUNDS} rounds)** — decided by HP!")
 
+        winner = self._get_winner()
+        if not winner:
+            winner = self.fighter1 if self.fighter1.health > self.fighter2.health else self.fighter2
+        round_logs.append(f"🏆 **WINNER: {winner.name}**")
         return round_logs
 
     async def simulate_round(self, round_num):
         round_logs = []
+
+        # Boosters activate in rounds 2-3
+        if round_num in (2, 3):
+            for f in (self.fighter1, self.fighter2):
+                if not f.booster_used:
+                    msg, ok = f.use_booster()
+                    if ok:
+                        round_logs.append(f"🧪 {msg}")
 
         p1_approach, p1_move_idx, p1_push_pace, p1_finisher = self.player_ai_controller.choose_approach_and_move(self.fighter2, round_num)
         p2_approach, p2_move_idx, p2_push_pace, p2_finisher = self.ai_controller.choose_approach_and_move(self.fighter1, round_num)
@@ -81,12 +91,17 @@ class RingBattleHandler:
         if p2_push_pace:
             round_logs.append(f"`{self.fighter2.name}` is pushing the pace! 🔥")
 
-        lockup_result = self._resolve_lockup()
-        if lockup_result:
-            round_logs.append(lockup_result)
+        lockup_logs = self._resolve_lockup()
+        round_logs.extend(lockup_logs)
 
         damage_logs = self._execute_moves()
         round_logs.extend(damage_logs)
+
+        # Feed this round's approaches to AIs for pattern recognition next round
+        if p2_approach not in ("Finisher", "Taunt"):
+            self.player_ai_controller.record_opponent_approach(p2_approach)
+        if p1_approach not in ("Finisher", "Taunt"):
+            self.ai_controller.record_opponent_approach(p1_approach)
 
         self._update_round_stats()
         round_logs.append(self._get_status_text(round_num))
@@ -94,109 +109,126 @@ class RingBattleHandler:
         return round_logs
 
     def _resolve_lockup(self):
-        """Resolve the approach lock-up"""
         p1_approach = self.fighter1.current_approach
         p2_approach = self.fighter2.current_approach
+        logs = []
 
         if not p1_approach or not p2_approach:
-            return "Confused lock-up!"
+            return ["Confused lock-up!"]
 
         if p1_approach == p2_approach:
-            return "**Collision!** Both chose the same approach!"
+            return ["**Collision!** Both chose the same approach!"]
 
-        lockup_rules = {"Strike": "Grapple", "Grapple": "Rest/Counter", "Rest/Counter": "Strike"}
+        winner = loser = None
+        if LOCKUP_RULES.get(p1_approach) == p2_approach:
+            winner, loser = self.fighter1, self.fighter2
+            logs.append(f"**{winner.name}** wins the lock-up!")
+        elif LOCKUP_RULES.get(p2_approach) == p1_approach:
+            winner, loser = self.fighter2, self.fighter1
+            logs.append(f"**{winner.name}** wins the lock-up!")
 
-        if lockup_rules.get(p1_approach) == p2_approach:
-            self.fighter1.adjust_momentum(1)
-            return f"**{self.fighter1.name}** wins the lock-up!"
-        elif lockup_rules.get(p2_approach) == p1_approach:
-            self.fighter2.adjust_momentum(1)
-            return f"**{self.fighter2.name}** wins the lock-up!"
+        if winner and loser:
+            winner.adjust_momentum(1)
+            w_style = winner.card.get("style")
+            l_style = loser.card.get("style")
+            if w_style and STYLE_ADVANTAGE.get(w_style) == l_style:
+                winner.adjust_momentum(1)
+                logs.append(f"✨ **{winner.name}** gains extra momentum — Style Advantage!")
 
-        return "Uneventful lock-up."
+        return logs or ["Uneventful lock-up."]
 
     def _execute_moves(self):
         logs = []
         for attacker, defender in [(self.fighter1, self.fighter2), (self.fighter2, self.fighter1)]:
-            if attacker.selected_move_index == -1 or not isinstance(attacker.selected_move_index, int):
+            move_idx = attacker.selected_move_index
+            if move_idx == -1 or not isinstance(move_idx, int):
+                # Handle Taunt
+                if attacker.current_approach == "Taunt":
+                    attacker.adjust_momentum(1)
+                    attacker.stamina = min(100, attacker.stamina + 10)
+                    logs.append(f"🗣️ **{attacker.name}** plays to the crowd! (+1 Momentum)")
                 continue
 
             moves_list = attacker.card.get("moves", [])
-            if not (0 <= attacker.selected_move_index < len(moves_list)):
-                logger.warning(f"{attacker.name}: selected_move_index {attacker.selected_move_index} out of range (0, {len(moves_list)})")
+            if not (0 <= move_idx < len(moves_list)):
+                logger.warning(f"{attacker.name}: move index {move_idx} out of range")
                 continue
 
-            logger.debug(f"{attacker.name}: selected_move_index {attacker.selected_move_index}")
+            move_data = moves_list[move_idx]
 
-            move_data = attacker.card.get("moves", [])[attacker.selected_move_index]
-            
-            approach = getattr(attacker, "current_approach", None) or "Strike"
+            approach = attacker.current_approach or "Strike"
             base_cost = {"Strike": 10, "Grapple": 14, "Rest/Counter": 4}.get(approach, 10)
             if getattr(attacker, "push_pace", False):
                 base_cost = int(base_cost * 1.5)
-            
-            exhausted = attacker.stamina < 15
-            
             attacker.stamina = max(0, attacker.stamina - base_cost)
-            
-            base_damage = random.randint(50, 110)
-            
-            stamina_mod = 0.5 + (attacker.stamina / 200.0)
-            if exhausted:
-                stamina_mod *= 0.8  
-            ovr_attacker = attacker.card.get('ovr', 50)
-            ovr_defender = defender.card.get('ovr', 50)
-            ovr_diff = ovr_attacker - ovr_defender
-            
-            ovr_modifier = max(min(ovr_diff * 0.0075, 0.20), -0.20)            
-            momentum_mod = 1.0 + (attacker.momentum * 0.05)
-            damage = int(base_damage * stamina_mod * momentum_mod * (1 + ovr_modifier))
+
+            is_guarded = (defender.current_approach == "Rest/Counter")
+            damage, crit, weapon_used, reflected, is_finisher = attacker.attack(
+                move_idx, move_data, defender, self.environment, is_guarded=is_guarded
+            )
+
+            a_style = attacker.card.get("style")
+            d_style = defender.card.get("style")
+            if a_style and STYLE_ADVANTAGE.get(a_style) == d_style:
+                damage = int(damage * 1.10)
+
             if getattr(attacker, "push_pace", False):
                 damage = int(damage * 1.2)
-            
+
+            if reflected > 0:
+                attacker.health -= reflected
             defender.health -= damage
-            attacker.adjust_momentum(damage // 25)
-            logs.append(f"{attacker.name} uses {move_data.get('name', 'Inactive')} for {damage} damage!")
+
+            move_momentum = move_data.get("momentum_gain", 0)
+            attacker.adjust_momentum(int(move_momentum or 0) + (damage // 100))
+
+            # Build crowd excitement for pin eligibility
+            if crit or is_finisher:
+                attacker.build_crowd_excitement(15)
+
+            suffix = " 💥 **CRITICAL!**" if crit else ""
+            if is_finisher:
+                suffix = " ☠️ **FINISHER!**"
+            if weapon_used:
+                suffix += f" ⚔️ [{attacker.weapon['name']}]"
+            logs.append(f"{attacker.name} uses **{move_data.get('name', 'Inactive')}** for **{damage}** dmg!{suffix}")
+
+            # Dramatic pin narrative on KO
+            if defender.health <= 0:
+                pin_outcomes = [
+                    f"🔔 **1... 2... 3! The referee slaps the mat!** {attacker.name} covers {defender.name}!",
+                    f"🔔 **IT'S OVER!** {attacker.name} hooks the leg — the referee counts three!",
+                    f"🔔 **{defender.name} can't answer the count!** {attacker.name} picks up the win!",
+                ]
+                logs.append(random.choice(pin_outcomes))
+
         return logs
 
     def _update_round_stats(self):
-        """Update stats at the end of each round"""
-        # Natural round-end recovery tuned by approach
         for f in (self.fighter1, self.fighter2):
-            # Baseline passive recovery
-            passive = 6
-            # Bonus if resting, penalty if pushing
-            if getattr(f, "current_approach", "") == "Rest/Counter":
-                passive += 6
-            if getattr(f, "current_approach", "") in ("Strike", "Grapple"):
-                passive = max(2, passive - 4)
-            # Apply and clamp
-            f.stamina = min(100, f.stamina + passive)
+            f.recover_stamina()
 
-        # --- Momentum dynamics ---
-        self._apply_momentum_decay_and_rubberband()
-
-    def _apply_momentum_decay_and_rubberband(self):
-        # Natural decay toward 0
+        # Momentum decay — single -1 per round (cap is 0–5 per Fighter.adjust_momentum)
         for f in (self.fighter1, self.fighter2):
             if f.momentum > 0:
                 f.adjust_momentum(-1)
 
-        # Rubber-band: the *leader* loses 1 more, not the trailer.
-        if self.fighter1.momentum > self.fighter2.momentum:
-            self.fighter1.adjust_momentum(-1)
-        elif self.fighter2.momentum > self.fighter1.momentum:
-            self.fighter2.adjust_momentum(-1)
-
-        # Hard clamp in [0, 10] (assuming Fighter.adjust_momentum clamps; if not, clamp here)
-        for f in (self.fighter1, self.fighter2):
-            f.momentum = max(0, min(10, f.momentum))
-
     def _get_status_text(self, round_num):
-        header = f"**Status after Round {round_num}:**" if round_num > 0 else "**Initial Status:**"
-        return (f"{header}\n"
-                f"`{self.fighter1.name}`: HP {max(0, self.fighter1.health)}, Stamina {self.fighter1.stamina}, Momentum {self.fighter1.momentum}\n"
-                f"`{self.fighter2.name}`: HP {max(0, self.fighter2.health)}, Stamina {self.fighter2.stamina}, Momentum {self.fighter2.momentum}")
+        def bars(f: Fighter) -> str:
+            hp = create_progress_bar(max(0, f.health), f.max_health, length=8, filled_emoji="🟩", empty_emoji="⬛")
+            st = create_progress_bar(f.stamina, 100, length=6, filled_emoji="⚡", empty_emoji="⚫")
+            mom = "🔥" * f.momentum + "⚪" * (5 - max(0, f.momentum))
+            return f"HP `{hp}` {max(0, f.health)} | STM `{st}` {f.stamina} | MOM `{mom}`"
+
+        if round_num == 0:
+            header = f"**Initial Status** — 🏟️ {self.environment['name']} {self.environment['emoji']}"
+        else:
+            header = f"**Status after Round {round_num}:**"
+        return (
+            f"{header}\n"
+            f"`{self.fighter1.name}`: {bars(self.fighter1)}\n"
+            f"`{self.fighter2.name}`: {bars(self.fighter2)}"
+        )
 
     def _check_for_winner(self):
         return self.fighter1.health <= 0 or self.fighter2.health <= 0

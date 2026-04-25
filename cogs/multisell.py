@@ -2,51 +2,27 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 from db import db
-from config import active_sell_transactions, check_rate_limit
+from config import active_sell_transactions
 from views.multisell_view import ConfirmMultisellView, MultisellDatabaseService
+from utilss.bot_utils import safe_send, check_rate_and_reply, stamped_embed
 import logging
 import traceback
-import asyncio
-from functools import wraps
-from datetime import datetime, timedelta
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-# Constants
-COMMAND_COOLDOWN = 240 # type: ignore
+COMMAND_COOLDOWN = 240
 
 class Multisell(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.command_usage = {} 
     @app_commands.command(name="multisell", description="Sell a range of cards from your collection by their ID.")
-    @app_commands.describe(
-        start_id="Starting card ID (inclusive)",
-        end_id="Ending card ID (inclusive)"
-    )
-    async def multisell(
-        self, 
-        interaction: discord.Interaction, 
-        start_id: int, 
-        end_id: int
-    ):
+    @app_commands.describe(start_id="Starting card ID (inclusive)", end_id="Ending card ID (inclusive)")
+    async def multisell(self, interaction: discord.Interaction, start_id: int, end_id: int):
         user_id = str(interaction.user.id)
-
+        if not await check_rate_and_reply(interaction, user_id, "multisell", 1, COMMAND_COOLDOWN):
+            return
         try:
-            if not await check_rate_limit(user_id, "multisell", 1, COMMAND_COOLDOWN):
-                cooldown_remaining = self.command_usage.get(user_id, {}).get("multisell", 0) + COMMAND_COOLDOWN - int(datetime.now().timestamp())
-                minutes, seconds = divmod(max(0, cooldown_remaining), 60)
-                
-                await interaction.response.send_message(
-                    f"This command is on cooldown. Please wait {int(minutes)} minutes and {int(seconds)} seconds before trying again.",
-                    ephemeral=True
-                )
-                logger.warning(f"Rate limit hit for user {user_id} on multisell command")
-                return
-
-            if user_id not in self.command_usage:
-                self.command_usage[user_id] = {}
-            self.command_usage[user_id]["multisell"] = int(datetime.now().timestamp())
             await interaction.response.defer(thinking=True)
 
             if user_id in active_sell_transactions:
@@ -122,15 +98,8 @@ class Multisell(commands.Cog):
         except Exception as e:
             if user_id in active_sell_transactions:
                 active_sell_transactions.remove(user_id)
-            logger.error(f"Error in multisell command: {e}")
-            logger.error(traceback.format_exc())
-            try:
-                await interaction.followup.send("An error occurred. Please try again.", ephemeral=True)
-            except:
-                try:
-                    await interaction.response.send_message("An error occurred. Please try again.", ephemeral=True)
-                except:
-                    pass
+            logger.error(f"Error in multisell command: {e}\n{traceback.format_exc()}")
+            await safe_send(interaction, "An error occurred. Please try again.", ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(Multisell(bot))

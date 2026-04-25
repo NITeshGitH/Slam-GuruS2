@@ -6,7 +6,7 @@ from config import HOME_GUILD_ID, SUPPORT_SERVER_LINK
 from functools import wraps
 import logging
 import traceback
-from datetime import datetime
+from datetime import datetime, timezone
 import os
 import asyncio, random
 from typing import Optional, Union
@@ -234,6 +234,18 @@ class GamePlay(commands.Cog):
             
             try:
                 await interaction.response.defer(thinking=True)
+
+                _steps = [
+                    ("🔍 Verifying teams...", 0.5),
+                    ("🥊 Matchmaking...", 0.6),
+                    ("⚡ Ready to rumble!", 0.4),
+                ]
+                _loading = discord.Embed(color=discord.Color.gold())
+                for _msg, _delay in _steps:
+                    _loading.description = _msg
+                    await interaction.edit_original_response(embed=_loading)
+                    await asyncio.sleep(_delay)
+
                 # Step 1: Handle challenges and get participants
                 challenger, final_opponent, challenger_data, opponent_data = await self._get_battle_participants(interaction, user)
                 if not challenger or not final_opponent:
@@ -298,6 +310,7 @@ class GamePlay(commands.Cog):
                         title="`⏳ MATCH TERMINATED`",
                         color=discord.Color.dark_gray()
                     )
+                    inactivity_embed.timestamp = datetime.now(timezone.utc)
                     
                     # Handle winner/loser cases
                     if getattr(handler, "forced_winner", None) is not None:
@@ -447,6 +460,7 @@ class GamePlay(commands.Cog):
                     f"*An absolutely spectacular display of wrestling prowess!*",
                     color=discord.Color.gold()
                 )
+                final_embed.timestamp = datetime.now(timezone.utc)
 
                 final_embed.add_field(
                     name="`🎯 Victory Condition`",
@@ -496,7 +510,7 @@ class GamePlay(commands.Cog):
                 )
 
                 # Add footer with timestamp
-                final_embed.set_footer(text=f"Battle completed • {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+                final_embed.set_footer(text=f"Battle completed")
 
                 await interaction.followup.send(embed=final_embed)
 
@@ -685,6 +699,17 @@ class GamePlay(commands.Cog):
                     return
 
             await interaction.response.defer(thinking=True)
+
+            _steps = [
+                ("🔍 Verifying all players...", 0.5),
+                ("🏟️ Preparing the arena...", 0.6),
+                ("⚡ Get ready to rumble!", 0.4),
+            ]
+            _loading = discord.Embed(color=discord.Color.dark_gold())
+            for _msg, _delay in _steps:
+                _loading.description = _msg
+                await interaction.edit_original_response(embed=_loading)
+                await asyncio.sleep(_delay)
 
             # Validate all players have accounts and teams
             player_data_dict = {}

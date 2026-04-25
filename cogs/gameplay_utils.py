@@ -4,8 +4,10 @@ import os
 import asyncio
 import logging
 import traceback
+from functools import wraps
 from typing import Optional, List, Dict, Any, Callable, Union, Tuple
 from discord.ui import Button, View, Select
+from db import db
 
 # Set up logger
 logger = logging.getLogger(__name__)
@@ -81,8 +83,58 @@ STRATEGIES = {
     "Chain Wrestler": {"chain_momentum_bonus": 1, "spd_threshold_reduction": 5},
     "Aggressor": {"stamina_cost_reduction": 5, "base_momentum_gain": 0}, # Stamina reduction is now a flat value
     "Daredevil": {"high_risk_momentum": 1, "stamina_penalty": 5}, # Momentum bonus is now +1, stamina penalty is a flat value
-    "Powerhouse": {"cannot_be_reversed": True, "counter_damage_reduction": 0.25} # Changed to 25% reduction
+    "Powerhouse": {"cannot_be_reversed": True, "counter_damage_reduction": 0.25}
 }
+
+LOCKUP_RULES = {"Strike": "Grapple", "Grapple": "Rest/Counter", "Rest/Counter": "Strike"}
+
+def create_progress_bar(current, max_val, length=10, filled_emoji="🟩", empty_emoji="⬜"):
+    if max_val <= 0: max_val = 1
+    percent = max(0.0, min(1.0, current / max_val))
+    filled_length = int(length * percent)
+    return filled_emoji * filled_length + empty_emoji * (length - filled_length)
+
+def with_database_retry(max_retries=3, retry_delay=1.0):
+    def decorator(func):
+        @wraps(func)
+        async def wrapper(*args, **kwargs):
+            for attempt in range(max_retries):
+                try:
+                    return await func(*args, **kwargs)
+                except Exception as e:
+                    if attempt < max_retries - 1:
+                        logger.warning(f"Database operation failed, retrying ({attempt + 1}/{max_retries}): {e}")
+                        await asyncio.sleep(retry_delay)
+                    else:
+                        logger.error(f"Database operation failed after {max_retries} attempts: {e}")
+                        logger.error(traceback.format_exc())
+                        raise
+        return wrapper
+    return decorator
+
+class GameplayDatabaseService:
+    @staticmethod
+    @with_database_retry()
+    async def get_user_data(user_id):
+        return await db.users.find_one({"user_id": str(user_id)})
+
+    @staticmethod
+    @with_database_retry()
+    async def update_battle_stats(user_id, is_winner, coins_reward):
+        if is_winner:
+            update_query = {"$inc": {"battles_won": 1, "balance": coins_reward, "battle_streak": 1}}
+        else:
+            update_query = {"$inc": {"battles_lost": 1, "balance": coins_reward}, "$set": {"battle_streak": 0}}
+        await db.users.update_one({"user_id": str(user_id)}, update_query, upsert=True)
+
+    @staticmethod
+    @with_database_retry()
+    async def apply_inactivity_penalty(user_id, penalty_amount: int):
+        await db.users.update_one(
+            {"user_id": str(user_id)},
+            {"$inc": {"balance": -abs(penalty_amount)}}
+        )
+
 
 
 # Core battle classes
@@ -153,123 +205,198 @@ TITLES = [
     {"name": "Icon", "wins_required": 50}
 ]
 
+async def safe_send(
+    interaction: discord.Interaction,
+    content: str | None = None,
+    *,
+    embed: discord.Embed | None = None,
+    ephemeral: bool = False,
+    **kwargs,
+) -> None:
+    """Send a response to an interaction, falling back to followup if already responded."""
+    try:
+        if not interaction.response.is_done():
+            await interaction.response.send_message(content, embed=embed, ephemeral=ephemeral, **kwargs)
+        else:
+            await interaction.followup.send(content, embed=embed, ephemeral=ephemeral, **kwargs)
+    except discord.HTTPException as e:
+        logger.warning(f"safe_send failed for {interaction.user}: {e}")
+
 # Enhanced Commentary Engine
 class CommentaryEngine:
-    # Inactivity phrases
     INACTIVE_PHRASES = [
         "{fighter.name} was too slow to react!",
         "{fighter.name} hesitated, missing their opportunity!",
         "A moment of indecision costs {fighter.name} dearly!",
-        "{fighter.name} seems to be caught off guard, doing nothing!"
+        "{fighter.name} seems to be caught off guard, doing nothing!",
+        "{fighter.name} is playing it safe — maybe too safe!",
+        "The referee gives {fighter.name} a look. They need to engage!",
+        "{fighter.name} steps back and reassesses. The crowd starts to boo!",
+        "A wasted opportunity for {fighter.name} as the clock ticks on!",
     ]
 
-    # Counter phrases
     COUNTER_PHRASES = [
         "**COUNTER!** {fighter.name} reverses {opponent.name}'s attempt and hits a **{move_name}** for **{damage}** damage!",
         "**REVERSAL!** {fighter.name} turns the tables on {opponent.name} with a **{move_name}** for **{damage}** damage!",
-        "**WHAT A COUNTER!** {fighter.name} catches {opponent.name} with a **{move_name}** for **{damage}** damage!"
+        "**WHAT A COUNTER!** {fighter.name} catches {opponent.name} with a **{move_name}** for **{damage}** damage!",
+        "**STUNNING REVERSAL!** The crowd gasps as {fighter.name} flips the script with a **{move_name}** for **{damage}** damage!",
+        "**BEAUTIFUL COUNTER!** {fighter.name} read it perfectly — **{move_name}** lands for **{damage}** damage!",
+        "**PICTURE PERFECT!** {fighter.name} scouted it the whole time and answers with **{move_name}** for **{damage}** damage!",
     ]
 
-    # Lock-up win intros
     LOCKUP_WIN_INTROS = [
         "{fighter.name} dominates the lock-up and unleashes a",
         "{fighter.name} seizes control and delivers a",
         "{fighter.name} outmaneuvers {opponent.name} for a",
         "{fighter.name} gains the upper hand and connects with a",
-        "{fighter.name} asserts dominance in the lock-up, hitting a"
+        "{fighter.name} asserts dominance in the lock-up, hitting a",
+        "{fighter.name} bulldozes through the lock-up and finds an opening for a",
+        "The crowd pops as {fighter.name} takes control and drills a",
+        "{fighter.name} reads the situation perfectly and capitalises with a",
+        "It's all {fighter.name} right now as they follow through with a",
+        "LISTEN TO THAT CROWD! {fighter.name} has the momentum and executes a",
     ]
 
-    # Lock-up loss intros (still manages to land a move)
     LOCKUP_LOSS_INTROS = [
         "Despite losing the lock-up, {fighter.name} fights through to land a",
         "Even after a disadvantageous lock-up, {fighter.name} manages to connect with a",
         "{fighter.name} gets a lucky shot with a",
-        "{fighter.name} struggles but still lands a"
+        "{fighter.name} struggles but still lands a",
+        "Somehow, {fighter.name} scrapes together enough to fire off a",
+        "The crowd wills {fighter.name} on as they push through and land a",
+        "Against all odds, {fighter.name} ekes out a",
     ]
 
-    # Collision intros
     COLLISION_INTROS = [
         "Amidst the chaotic collision, {fighter.name} connects with a",
         "Both wrestlers clash, but {fighter.name} finds an opening for a",
         "In a messy exchange, {fighter.name} still lands a",
-        "A simultaneous impact, and {fighter.name} gets their move in with a"
+        "A simultaneous impact, and {fighter.name} gets their move in with a",
+        "Bodies collide and the referee nearly loses control! {fighter.name} emerges with a",
+        "Neither fighter budges! It's a war in there as {fighter.name} manages a",
+        "What a brutal exchange — both took damage, but {fighter.name} stays on the offensive with a",
     ]
 
-    # Momentum-based move descriptions
     MOMENTUM_HIGH_DESCS = [
         "**devastating {move_name}**", "**bone-jarring {move_name}**", "**brutal {move_name}**",
-        "**explosive {move_name}**", "**crippling {move_name}**"
+        "**explosive {move_name}**", "**crippling {move_name}**",
+        "**earth-shattering {move_name}**", "**thunderous {move_name}**",
+        "**MONSTROUS {move_name}**", "**absolutely vicious {move_name}**",
     ]
     MOMENTUM_MEDIUM_DESCS = [
         "powerful {move_name}", "strong {move_name}", "well-placed {move_name}",
-        "impactful {move_name}", "solid {move_name}"
+        "impactful {move_name}", "solid {move_name}",
+        "crisp {move_name}", "sharp {move_name}", "clean {move_name}",
     ]
     MOMENTUM_LOW_DESCS = [
         "quick {move_name}", "calculated {move_name}", "decent {move_name}",
-        "basic {move_name}", "simple {move_name}"
+        "basic {move_name}", "simple {move_name}",
+        "tentative {move_name}", "measured {move_name}",
     ]
 
-    # Critical hit phrases
     CRITICAL_PHRASES = [
         "**A CRITICAL HIT!**", "**ABSOLUTELY DEVASTATING!**", "**THE CROWD ERUPTS!**",
-        "**A GAME-CHANGING BLOW!**", "**WHAT A SHOT!**", "**UNBELIEVABLE IMPACT!**"
+        "**A GAME-CHANGING BLOW!**", "**WHAT A SHOT!**", "**UNBELIEVABLE IMPACT!**",
+        "**BAH GAWD, THAT MAN HAS A FAMILY!**", "**AS GOD AS MY WITNESS, {opponent} IS BROKEN IN HALF!**",
+        "**THE BUILDING IS SHAKING!**", "**BUSINESS IS ABOUT TO PICK UP!**",
+        "**HOLY COW, WHAT A MOVE!**", "**THE PEOPLE ARE ON THEIR FEET!**",
+        "**THIS IS AWESOME! 🔥**",
     ]
 
-    # --- NEW: Specific Lock-Up Win Commentary ---
     GRAPPLE_WINS_STRIKE = [
         "{fighter.name} overpowers the strike and muscles {opponent.name} into a",
         "Catching the arm, {fighter.name} shuts down the offense and transitions into a",
-        "A beautiful display of power as {fighter.name} absorbs the blow and executes a"
+        "A beautiful display of power as {fighter.name} absorbs the blow and executes a",
+        "The Grapple neutralises the Strike! {fighter.name} takes control and hits a",
+        "{fighter.name} swallows the punch and POWERS into a",
     ]
     REST_WINS_STRIKE = [
         "A slick sidestep! {fighter.name} dodges the strike from {opponent.name} and recovers some energy!",
         "Too quick! {fighter.name} evades the attack, leaving {opponent.name} swinging at air!",
-        "A masterful dodge by {fighter.name}, who looks completely unfazed!"
+        "A masterful dodge by {fighter.name}, who looks completely unfazed!",
+        "The referee can't believe it — {fighter.name} just walked straight through that!",
+        "{opponent.name} swings — AND MISSES! {fighter.name} used that moment to breathe!",
+        "Like a ghost! {fighter.name} isn't even there when {opponent.name}'s strike lands!",
     ]
     REST_WINS_GRAPPLE = [
         "**COUNTER!** {fighter.name} reverses {opponent.name}'s grapple attempt into a punishing **{move_name}** for **{damage}** damage!",
         "**REVERSAL!** {fighter.name} turns the tables on {opponent.name} with a slick **{move_name}** for **{damage}** damage!",
-        "**WHAT A COUNTER!** {fighter.name} catches {opponent.name} off-guard with a **{move_name}** for **{damage}** damage, stealing their momentum!"
+        "**WHAT A COUNTER!** {fighter.name} catches {opponent.name} off-guard with a **{move_name}** for **{damage}** damage, stealing their momentum!",
+        "**ROPE-A-DOPE!** {fighter.name} lured {opponent.name} in and punishes them with **{move_name}** for **{damage}** damage!",
+        "**CHESS, NOT CHECKERS!** {fighter.name} baited that perfectly — **{move_name}** CONNECTS for **{damage}** damage!",
     ]
 
-    # Strategy-specific phrases
     DAREDEVIL_STRATEGY_PHRASES = [
         " (A classic Daredevil maneuver!)", " (Taking a huge risk!)", " (Living on the edge!)",
-        " (High risk, high reward!)", " (A true Daredevil move!)"
+        " (High risk, high reward!)", " (A true Daredevil move!)",
+        " (This person has no fear!)", " (The crowd holds their breath!)",
     ]
     AGGRESSOR_STRATEGY_PHRASES = [
         " (Pushing the pace relentlessly!)", " (Relentless aggression!)", " (No time to breathe!)",
-        " (Keeping the pressure on!)", " (A true Aggressor's assault!)"
+        " (Keeping the pressure on!)", " (A true Aggressor's assault!)",
+        " (Suffocating offense!)", " (The referee is struggling to keep up!)",
+        " (There's no escape from this onslaught!)",
     ]
     POWERHOUSE_STRATEGY_PHRASES = [
         " (The Powerhouse cannot be stopped!)", " (Shrugging it off with pure force!)",
-        " (Like hitting a brick wall!)"
+        " (Like hitting a brick wall!)",
+        " (Pure, raw, ungodly strength!)", " (You simply cannot overpower this Heavyweight!)",
     ]
-    CHAIN_STRATEGY_PHRASES = [ # For Chain Wrestler strategy
+    CHAIN_STRATEGY_PHRASES = [
         " (Textbook chain wrestling!)", " (A seamless combination!)", " (Too fast to follow!)",
-        " (A masterclass in chaining!)", " (The Chain Wrestler's precision!)"
+        " (A masterclass in chaining!)", " (The Chain Wrestler's precision!)",
+        " (That's why you train your cardio!)", " (The combinations never stop!)",
     ]
-    CHAIN_MOVE_PHRASES = [ # For any chain move
+    CHAIN_MOVE_PHRASES = [
         "Quick as a flash, {fighter.name} chains into a", "With lightning speed, {fighter.name} follows up with a",
-        "A rapid combination, {fighter.name} connects with a", "Not missing a beat, {fighter.name} hits a"
+        "A rapid combination, {fighter.name} connects with a", "Not missing a beat, {fighter.name} hits a",
+        "The crowd counts along as {fighter.name} adds a",
+        "One move flows into another as {fighter.name} drills a",
+        "There's no stopping this run — {fighter.name} tacks on a",
     ]
 
-    # --- NEW: Finisher & Pinfall Commentary ---
+    CROWD_REACTIONS = [
+        "*The crowd is electric!*", "*A standing ovation from the crowd!*",
+        "*The arena shakes with the roar of the fans!*", "*This place has absolutely erupted!*",
+        "*You can hear a pin drop...*", "*Thunderous applause from all four sides!*",
+    ]
+    REFEREE_CALLS = [
+        "*The referee signals for the action to continue!*",
+        "*The ref warns both wrestlers to keep it clean!*",
+        "*The official is watching this one very closely!*",
+        "*The referee is right in position to make the call!*",
+    ]
+    ANNOUNCER_CATCHPHRASES = [
+        "\n> *\"And business has officially picked up!\"*",
+        "\n> *\"Would somebody stop the damn match?!\"*",
+        "\n> *\"That's gotta be it! That's gotta be it!\"*",
+        "\n> *\"He's got him! No — he kicked out!\"*",
+    ]
+
     FINISHER_ATTEMPT = [
         "**{fighter.name} sees an opening! They're going for the finish!**",
         "**THIS COULD BE IT! {fighter.name} is setting up for their signature move!**",
-        "**The crowd is on their feet! {fighter.name} is about to end this!**"
+        "**The crowd is on their feet! {fighter.name} is about to end this!**",
+        "**Five rounds of momentum building to THIS moment! {fighter.name} goes for the finish!**",
+        "**The crowd can feel it! {fighter.name} is locked and loaded!**",
+        "**{fighter.name} smells blood! The finisher is incoming!**",
     ]
     PIN_KICKOUT = [
         "**A KICKOUT AT 2!** {defender.name} is still in this fight!",
         "**NO! {defender.name} gets a shoulder up just in the nick of time!**",
         "**HOW DID THEY KICK OUT?!** The match continues!",
-        "**The referee's hand was coming down for three, but {defender.name} powers out!**"
+        "**The referee's hand was coming down for three, but {defender.name} powers out!**",
+        "**UNBELIEVABLE HEART! {defender.name} refuses to stay down!**",
+        "**TWO COUNT ONLY!** {defender.name} has dug deep into their reserves!",
+        "**THE CROWD CANNOT BELIEVE IT!** {defender.name} kicks out!",
     ]
     PIN_SUCCESS = [
         "**1... 2... 3! IT'S OVER!** {winner.name} has won the match!",
         "**AND THAT'S THE MATCH!** The referee calls for the bell!",
-        "**A hard-fought victory! {winner.name} gets the three-count!**"
+        "**A hard-fought victory! {winner.name} gets the three-count!**",
+        "**THE REFEREE SLAPS THE MAT THREE TIMES!** {winner.name} wins!",
+        "**BELL RINGS!** {winner.name} walks away with the W!",
+        "**1... 2... 3! NEW WINNER!** {winner.name} earns their place at the top!",
     ]
 
     def get_move_commentary(
@@ -317,6 +444,19 @@ class CommentaryEngine:
         damage_desc = f"for **{damage}** damage!"
         if is_crit:
             damage_desc += f" {random.choice(self.CRITICAL_PHRASES)}"
+            # Announcer catchphrase fires on crits (~35% chance)
+            if random.random() < 0.35:
+                damage_desc += random.choice(self.ANNOUNCER_CATCHPHRASES)
+
+        # Crowd reaction on high-momentum hits (20% chance)
+        crowd_suffix = ""
+        if momentum >= 4 and random.random() < 0.20:
+            crowd_suffix = f"\n{random.choice(self.CROWD_REACTIONS)}"
+
+        # Referee call on collision lockups (15% chance)
+        ref_suffix = ""
+        if lockup_result == "collision" and random.random() < 0.15:
+            ref_suffix = f"\n{random.choice(self.REFEREE_CALLS)}"
 
         # 4. Add strategy-specific flavor
         strategy_desc = ""
@@ -331,8 +471,7 @@ class CommentaryEngine:
             if fighter.match_strategy == "Chain Wrestler":
                 strategy_desc += random.choice(self.CHAIN_STRATEGY_PHRASES)
 
-        # Combine all parts
-        action = f"{intro} {move_desc} {damage_desc}{strategy_desc}"
+        action = f"{intro} {move_desc} {damage_desc}{strategy_desc}{crowd_suffix}{ref_suffix}"
 
         return action
 
@@ -611,7 +750,10 @@ class MoveSelectView(View):
                 for item in self.children:
                     if isinstance(item, (discord.ui.Button, discord.ui.Select)):
                         item.disabled = True
-                await self.message.edit(content="*You ran out of time! -25% HP Penalty applied.*", view=self)
+                await self.message.edit(
+                    content="⏰ **Time's up!** You didn't pick a move in time — a **-25% HP penalty** has been applied.",
+                    view=self
+                )
         except Exception:
             pass
         finally:
@@ -895,8 +1037,12 @@ class CardSelectView(View):
     async def on_timeout(self):
         if self.message:
             try:
-                await self.message.edit(content="*Card selection timed out.*", view=None)
-            except discord.NotFound: pass
+                await self.message.edit(
+                    content="⏰ **Wrestler selection timed out.** The battle has been canceled — please restart the command.",
+                    view=None
+                )
+            except discord.NotFound:
+                pass
 
 
 class OpenChallengeView(View):
@@ -1082,9 +1228,147 @@ def check_card_eligibility(card: dict) -> bool:
     """Check if a card has all required moves trained"""
     if "moves" not in card:
         return False
-        
     moves = card.get("moves", [])
     if len(moves) != 5 or any(move is None for move in moves):
         return False
-        
     return True
+
+
+class BaseBattleHandler:
+    """Abstract base class for all battle handler types (1v1, team, royal)."""
+
+    def __init__(self, bot, interaction):
+        self.bot = bot
+        self.ctx = interaction
+        self.commentary = CommentaryEngine()
+        self.inactivity_outcome: bool = False
+        self.inactivity_reason: Optional[str] = None
+        self.inactive_players: List[int] = []
+        self.forced_winner = None
+        self.all_participants: List = []  # subclasses populate before calling shared methods
+
+    # ── Channel messaging ──────────────────────────────────────
+    async def _send(self, content=None, embed=None, view=None):
+        try:
+            return await self.ctx.channel.send(content=content, embed=embed, view=view)
+        except Exception as e:
+            logger.error(f"Failed to send channel message: {e}")
+
+    async def _send_channel_message(self, content=None, embed=None, view=None):
+        """Alias kept for backward compatibility with existing handler code."""
+        return await self._send(content=content, embed=embed, view=view)
+
+    # ── DM helpers ─────────────────────────────────────────────
+    async def _dm_participants(self, message: str):
+        """Send a plain-text DM to every participant, silently skipping blocked users."""
+        for user in self.all_participants:
+            try:
+                await user.send(message)
+            except discord.Forbidden:
+                logger.warning(f"Could not DM {user.name} ({user.id}).")
+
+    async def _check_dm_accessibility(self) -> bool:
+        """Verify all participants can receive DMs before the match starts."""
+        async def check(user):
+            try:
+                await user.send(
+                    embed=discord.Embed(
+                        description="Checking connection for battle...",
+                        color=discord.Color.from_rgb(46, 204, 113)
+                    ),
+                    delete_after=1.0
+                )
+                return True
+            except discord.Forbidden:
+                return False
+            except Exception:
+                return True
+
+        results = await asyncio.gather(*[check(u) for u in self.all_participants])
+        for user, ok in zip(self.all_participants, results):
+            if not ok:
+                await self._send(
+                    content=f"🚫 **Battle Canceled:** I cannot send DMs to {user.mention}. Please enable DMs from server members."
+                )
+                return False
+        return True
+
+    # ── Strategy selection ─────────────────────────────────────
+    async def _get_strategy_for_user(self, user) -> str:
+        """DM a single user to pick their strategy, falling back to random on failure."""
+        view = StrategySelectView(user.id)
+        try:
+            msg = await user.send("Choose your secret match strategy for this battle:", view=view)
+            view.message = msg
+            await view.wait()
+            if not view.strategy:
+                raise ValueError("No strategy selected")
+            return view.strategy
+        except (discord.Forbidden, ValueError):
+            logger.warning(f"Cannot DM {user.display_name} for strategy. Assigning random.")
+            await self._send(content=f"Could not send a DM to {user.mention} for strategy selection. A random strategy has been assigned.")
+            return random.choice(["Chain Wrestler", "Aggressor", "Daredevil", "Powerhouse"])
+
+    async def _setup_strategies(self):
+        """Gather strategies from all participants concurrently, then assign them."""
+        strategies = await asyncio.gather(*[self._get_strategy_for_user(u) for u in self.all_participants])
+        self._assign_strategies(list(strategies))
+        await self._send(
+            embed=discord.Embed(
+                title="`🤫 Strategies Locked In`",
+                description="All competitors have secretly chosen their game plan!",
+                color=discord.Color.purple()
+            )
+        )
+
+    def _assign_strategies(self, strategies: List[str]):
+        """Map the ordered strategy list to fighters. Must be overridden by each handler."""
+        raise NotImplementedError(f"{type(self).__name__} must implement _assign_strategies")
+
+    # ── Shared finisher resolution (team & royal) ──────────────
+    async def _resolve_finisher(self, attacker: 'Fighter', defender: 'Fighter') -> bool:
+        """
+        Auto-resolve a finisher attempt with a stat-check pin.
+        Returns True if the defender is eliminated, False on kick-out.
+        """
+        moves = attacker.card.get("moves", [])
+        if len(moves) < 5:
+            return False
+        finisher_move = moves[4]
+
+        f_damage, f_crit, _, _, _ = attacker.attack(
+            4, finisher_move, defender, self.match.environment, is_guarded=False  # type: ignore[attr-defined]
+        )
+        f_damage = int(f_damage * (1.0 + attacker.momentum * 0.05))
+        ovr_diff = attacker.card.get("ovr", 70) - defender.card.get("ovr", 70)
+        f_damage = int(f_damage * (1 + max(min(ovr_diff * 0.0075, 0.20), -0.20)))
+        defender.health -= f_damage
+
+        action_desc = self.commentary.get_move_commentary(attacker, defender, finisher_move, f_damage, f_crit, "win")
+        await self._send(embed=discord.Embed(description=f"💥 {action_desc}", color=discord.Color.dark_red()))
+
+        attacker_power = attacker.stamina + (attacker.momentum * 20) + random.randint(0, 50)
+        defender_power = max(0, defender.health) + defender.stamina + random.randint(0, 30)
+
+        if attacker_power > defender_power or defender.health <= 0:
+            defender.health = 0
+            await self._send(embed=discord.Embed(
+                title="🚨 PIN SUCCESSFUL! 🚨",
+                description=f"**1... 2... 3! IT'S OVER!** {attacker.name} pins {defender.name} with the **{finisher_move['name']}**!",
+                color=discord.Color.from_rgb(220, 20, 60)
+            ))
+            return True
+        else:
+            penalty = int(defender.health * 0.10)
+            defender.health = max(1, defender.health - penalty)
+            attacker.momentum = 1
+            defender.momentum = 1
+            await self._send(embed=discord.Embed(
+                title="💥 KICK OUT!",
+                description=f"**{defender.name}** kicks out at 2! The match continues! (-{penalty} HP)",
+                color=discord.Color.orange()
+            ))
+            return False
+
+    async def run(self):
+        raise NotImplementedError(f"{type(self).__name__} must implement run")

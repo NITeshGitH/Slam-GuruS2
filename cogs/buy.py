@@ -2,61 +2,36 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 from utilss.checks import check_maintenance
+from utilss.bot_utils import with_database_retry, safe_send, check_rate_and_reply
 import logging
 import traceback
 import asyncio
 from typing import cast
 from motor.motor_asyncio import AsyncIOMotorCursor
-from functools import wraps
 from db import db
-from config import active_buy_transactions, check_rate_limit
+from config import active_buy_transactions
 from views.buy_view import BuyCardView, MultipleCardBuyView
 
-# Set up logging with proper format
 logger = logging.getLogger(__name__)
 
-# Constants
 COMMAND_COOLDOWN = 10
 CARD_CACHE_DURATION = 600
 
-# Decorator for database operation retries
-def with_database_retry(max_retries=3, retry_delay=1.0):
-    def decorator(func):
-        @wraps(func)
-        async def wrapper(*args, **kwargs):
-            for attempt in range(max_retries):
-                try:
-                    return await func(*args, **kwargs)
-                except Exception as e:
-                    if attempt < max_retries - 1:
-                        logger.warning(f"Database operation failed, retrying ({attempt+1}/{max_retries}): {e}")
-                        await asyncio.sleep(retry_delay)
-                    else:
-                        logger.error(f"Database operation failed after {max_retries} attempts: {e}")
-                        logger.error(traceback.format_exc())
-                        raise
-        return wrapper
-    return decorator
 
-# Database service class
 class BuyDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id): # type: ignore
-        """Get user data with retry mechanism"""
+    async def get_user_data(user_id):
         return await db.users.find_one({"user_id": user_id})
-    
+
     @staticmethod
     @with_database_retry()
-    async def fetch_all_cards(): # type: ignore
-        """Fetch all cards with retry mechanism"""
+    async def fetch_all_cards():
         try:
             cursor = cast(AsyncIOMotorCursor, await db.cards.find())
-            cards = await cursor.to_list(length=None)
-            return cards
+            return await cursor.to_list(length=None)
         except Exception as e:
-            logger.error(f"Error fetching cards from MongoDB: {e}")
-            logger.error(traceback.format_exc())
+            logger.error(f"Error fetching cards: {e}")
             return []
 
 class Buy(commands.Cog):
@@ -95,18 +70,9 @@ class Buy(commands.Cog):
     @check_maintenance()
     async def buy(self, interaction: discord.Interaction, player: str):
         user_id = str(interaction.user.id)
-        
+        if not await check_rate_and_reply(interaction, user_id, "buy", 1, COMMAND_COOLDOWN):
+            return
         try:
-            # Check rate limit
-            if not await check_rate_limit(user_id, "buy", 1, COMMAND_COOLDOWN):
-                await interaction.response.send_message(
-                    f"Please wait before using this command again.",
-                    ephemeral=True
-                )
-                logger.warning(f"Rate limit hit for user {user_id} on buy command")
-                return
-                
-            # Defer the response to handle longer operations
             await interaction.response.defer(thinking=True)
             
             # Check if the user exists in the database
@@ -178,28 +144,10 @@ class Buy(commands.Cog):
                     ephemeral=True
                 )
         except Exception as e:
-            logger.error(f"Error in buy command for user {user_id}: {e}")
-            logger.error(traceback.format_exc())
-            
-            # Handle errors differently based on whether we've already deferred
-            try:
-                await interaction.followup.send(
-                    "An error occurred while processing your purchase. Please try again.",
-                    ephemeral=True
-                )
-            except:
-                try:
-                    await interaction.response.send_message(
-                        "An error occurred while processing your purchase. Please try again.",
-                        ephemeral=True
-                    )
-                except:
-                    pass
-                    
-            # Ensure user is removed from active transactions in case of error
+            logger.error(f"Error in buy command for user {user_id}: {e}\n{traceback.format_exc()}")
+            await safe_send(interaction, "An error occurred while processing your purchase. Please try again.", ephemeral=True)
             if user_id in active_buy_transactions:
                 active_buy_transactions.remove(user_id)
-                logger.info(f"Removed user {user_id} from active transactions due to error")
 
     async def handle_single_card_purchase(self, interaction, selected_card, user_cards, user_data, user_id):
         """Handle purchase flow for a single card"""

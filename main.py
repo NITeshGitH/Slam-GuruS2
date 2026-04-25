@@ -128,22 +128,45 @@ class WweBot(commands.Bot):
     async def on_app_command_error(self, interaction: discord.Interaction, error: discord.app_commands.AppCommandError):
         """A global error handler for all application commands."""
         command_name = interaction.command.name if interaction.command else "Unknown"
-        if isinstance(error, discord.app_commands.CheckFailure):
+
+        async def _reply(msg: str, *, ephemeral: bool = True):
+            try:
+                if not interaction.response.is_done():
+                    await interaction.response.send_message(msg, ephemeral=ephemeral)
+                else:
+                    await interaction.followup.send(msg, ephemeral=ephemeral)
+            except discord.HTTPException:
+                pass
+
+        if isinstance(error, discord.app_commands.CommandOnCooldown):
+            retry = error.retry_after
+            if retry < 60:
+                wait = f"**{retry:.1f} seconds**"
+            elif retry < 3600:
+                wait = f"**{retry / 60:.1f} minutes**"
+            else:
+                wait = f"**{retry / 3600:.1f} hours**"
+            await _reply(f"⏳ **Slow down!** This command is on cooldown. Try again in {wait}.")
+
+        elif isinstance(error, discord.app_commands.MissingPermissions):
+            perms = ", ".join(f"`{p}`" for p in error.missing_permissions)
+            await _reply(f"🔒 **Missing Permissions** — you need {perms} to use this command.")
+
+        elif isinstance(error, discord.app_commands.BotMissingPermissions):
+            perms = ", ".join(f"`{p}`" for p in error.missing_permissions)
+            await _reply(f"⚠️ **I'm missing permissions** — I need {perms} to run this command. Please ask a server admin to fix my role.")
+
+        elif isinstance(error, discord.app_commands.CheckFailure):
             logger.debug(f"Command '{command_name}' check failed for {interaction.user.name}: {error}")
+            # Maintenance mode check failures have their own message via the decorator,
+            # so only reply if the interaction hasn't been responded to yet.
             if not interaction.response.is_done():
-                try:
-                    await interaction.response.send_message(
-                        "❌ You are not authorized to use this command.", ephemeral=True
-                    )
-                except discord.HTTPException:
-                    pass
+                await _reply("❌ You cannot use this command right now.")
+
         else:
-            logger.error(f"Ignoring exception in command '{command_name}':", exc_info=error)
-            if not interaction.response.is_done():
-                try:
-                    await interaction.response.send_message("An unexpected error occurred. Please try again later.", ephemeral=True)
-                except discord.HTTPException:
-                    pass
+            logger.error(f"Unhandled exception in command '{command_name}':", exc_info=error)
+            await _reply("💥 An unexpected error occurred. Please try again later or contact support.")
+
 
     async def _rotate_activity(self):
         try:

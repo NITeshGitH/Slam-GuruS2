@@ -3,11 +3,9 @@ from discord.ext import commands
 from discord import app_commands
 from datetime import datetime, timedelta, timezone, date
 from db import db
-from config import check_rate_limit
+from utilss.bot_utils import with_database_retry, safe_send, check_rate_and_reply, stamped_embed
 import logging
 import traceback
-import asyncio
-from functools import wraps
 
 # Set up logging with proper format
 logger = logging.getLogger(__name__)
@@ -21,31 +19,11 @@ DAILY_COOLDOWN_HOURS = 24
 VOTE_COOLDOWN_HOURS = 12
 VOTE_LINK = "https://top.gg/bot/1306262106135334993/vote"
 
-# Decorator for database operation retries
-def with_database_retry(max_retries=3, retry_delay=1.0):
-    def decorator(func):
-        @wraps(func)
-        async def wrapper(*args, **kwargs):
-            for attempt in range(max_retries):
-                try:
-                    return await func(*args, **kwargs)
-                except Exception as e:
-                    if attempt < max_retries - 1:
-                        logger.warning(f"Database operation failed, retrying ({attempt+1}/{max_retries}): {e}")
-                        await asyncio.sleep(retry_delay)
-                    else:
-                        logger.error(f"Database operation failed after {max_retries} attempts: {e}")
-                        logger.error(traceback.format_exc())
-                        raise
-        return wrapper
-    return decorator
 
-# Database service class
 class CooldownDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id): # type: ignore
-        """Get user data with retry mechanism"""
+    async def get_user_data(user_id):
         return await db.users.find_one({"user_id": user_id})
 
 class Cooldown(commands.Cog):
@@ -56,47 +34,21 @@ class Cooldown(commands.Cog):
     async def cooldowns(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
         target_user = interaction.user
-        
+        if not await check_rate_and_reply(interaction, user_id, "cooldowns", 1, COMMAND_COOLDOWN):
+            return
         try:
-            # Check rate limit for this command
-            if not await check_rate_limit(user_id, "cooldowns", 1, COMMAND_COOLDOWN):
-                await interaction.response.send_message(
-                    f"Please wait before using this command again.",
-                    ephemeral=True
-                )
-                logger.warning(f"Rate limit hit for user {user_id} on cooldown command")
-                return
-                
-            # Defer response due to potential database operations
             await interaction.response.defer(thinking=True)
-            
-            try:
-                # Check if the user exists in the database
-                user_data = await CooldownDatabaseService.get_user_data(user_id)
-            except Exception as e:
-                logger.error(f"Error fetching user data: {e}")
-                logger.error(traceback.format_exc())
-                await interaction.followup.send(
-                    "An error occurred while checking your account. Please try again.",
-                    ephemeral=True
-                )
-                return
+            user_data = await CooldownDatabaseService.get_user_data(user_id)
 
             if not user_data:
                 await interaction.followup.send(
-                    "You don't have an account. Please use the `/reset` command to create one.",
+                    "You don't have an account. Use `/reset` to create one.",
                     ephemeral=True
                 )
-                logger.info(f"User {user_id} attempted to check cooldowns without an account")
                 return
 
             current_time = datetime.now(timezone.utc)
-            
-            embed = discord.Embed(
-                title="`⏳ Cooldowns`",
-                color=discord.Color.blue()
-            )
-            
+            embed = stamped_embed(title="`⏳ Cooldowns`", color=discord.Color.blue())
             cooldown_list = []
             
             try:
@@ -270,23 +222,8 @@ class Cooldown(commands.Cog):
             logger.info(f"Displayed cooldowns for user {user_id}")
             
         except Exception as e:
-            logger.error(f"Error in cooldowns command: {e}")
-            logger.error(traceback.format_exc())
-            
-            # Handle errors differently based on whether we've already deferred
-            try:
-                await interaction.followup.send(
-                    "An error occurred while checking your cooldowns. Please try again.",
-                    ephemeral=True
-                )
-            except:
-                try:
-                    await interaction.response.send_message(
-                        "An error occurred while checking your cooldowns. Please try again.",
-                        ephemeral=True
-                    )
-                except:
-                    pass
+            logger.error(f"Error in cooldowns command: {e}\n{traceback.format_exc()}")
+            await safe_send(interaction, "An error occurred while checking your cooldowns. Please try again.", ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(Cooldown(bot))

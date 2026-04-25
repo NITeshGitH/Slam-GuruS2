@@ -2,15 +2,12 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 from db import db
-from config import check_rate_limit
+from utilss.bot_utils import with_database_retry, safe_send, check_rate_and_reply, stamped_embed
 import logging
 import traceback
-import asyncio
-from functools import wraps
 from datetime import datetime, timezone, timedelta
 from pymongo.results import InsertOneResult
 
-# Set up logging with proper format
 logger = logging.getLogger(__name__)
 
 # Constants
@@ -19,37 +16,16 @@ DEFAULT_XP_STARS = 0
 COMMAND_COOLDOWN = 60
 SUPPORT_SERVER_LINK = "https://discord.gg/x7aBB57726"
 
-# Decorator for database operation retries
-def with_database_retry(max_retries=3, retry_delay=1.0):
-    def decorator(func):
-        @wraps(func)
-        async def wrapper(*args, **kwargs):
-            for attempt in range(max_retries):
-                try:
-                    return await func(*args, **kwargs)
-                except Exception as e:
-                    if attempt < max_retries - 1:
-                        logger.warning(f"Database operation failed, retrying ({attempt+1}/{max_retries}): {e}")
-                        await asyncio.sleep(retry_delay)
-                    else:
-                        logger.error(f"Database operation failed after {max_retries} attempts: {e}")
-                        logger.error(traceback.format_exc())
-                        raise
-        return wrapper
-    return decorator
 
-# Database service class
 class ResetDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def check_user_exists(user_id): # type: ignore
-        """Check if user already exists in the database"""
+    async def check_user_exists(user_id):
         return await db.users.find_one({"user_id": user_id})
-    
+
     @staticmethod
     @with_database_retry()
-    async def create_new_user(user_id): # type: ignore
-        """Create a new user in the database with default values"""
+    async def create_new_user(user_id):
         now = datetime.now(timezone.utc)
         next_daily_time = now
         
@@ -101,17 +77,9 @@ class Reset(commands.Cog):
     @app_commands.command(name="reset", description="Create your player account. For new users only.")
     async def reset(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
-        
+        if not await check_rate_and_reply(interaction, user_id, "reset", 1, COMMAND_COOLDOWN):
+            return
         try:
-            # Check rate limit
-            if not await check_rate_limit(user_id, "reset", 1, COMMAND_COOLDOWN):
-                await interaction.response.send_message(
-                    f"Please wait before using this command again.",
-                    ephemeral=True
-                )
-                logger.warning(f"Rate limit hit for user {user_id} on reset command")
-                return
-                
             # Check if the user already exists in the database
             user_data = await ResetDatabaseService.check_user_exists(user_id)
 
@@ -150,12 +118,8 @@ class Reset(commands.Cog):
                 logger.error(f"Failed to create account for user {user_id}")
                 
         except Exception as e:
-            logger.error(f"Error in reset command: {e}")
-            logger.error(traceback.format_exc())
-            await interaction.response.send_message(
-                "An error occurred while processing your request. Please try again later.",
-                ephemeral=True
-            )
+            logger.error(f"Error in reset command: {e}\n{traceback.format_exc()}")
+            await safe_send(interaction, "An error occurred. Please try again later.", ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(Reset(bot))

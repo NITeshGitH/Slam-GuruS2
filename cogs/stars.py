@@ -3,16 +3,13 @@ from discord.ext import commands
 from discord import app_commands
 from operator import itemgetter
 from db import db
-from config import check_rate_limit
+from utilss.bot_utils import with_database_retry, safe_send, check_rate_and_reply
 from discord.ui import Button, View
 import logging
 import traceback
-import asyncio
-from functools import wraps
 from utils import synchronize_selected_cards
 from typing import Optional
 
-# Set up logging with proper format
 logger = logging.getLogger(__name__)
 
 # Constants
@@ -36,31 +33,11 @@ TYPE_EMOJIS = {
     "Base": "🅑"
 }
 
-# Decorator for database operation retries
-def with_database_retry(max_retries=3, retry_delay=1.0):
-    def decorator(func):
-        @wraps(func)
-        async def wrapper(*args, **kwargs):
-            for attempt in range(max_retries):
-                try:
-                    return await func(*args, **kwargs)
-                except Exception as e:
-                    if attempt < max_retries - 1:
-                        logger.warning(f"Database operation failed, retrying ({attempt+1}/{max_retries}): {e}")
-                        await asyncio.sleep(retry_delay)
-                    else:
-                        logger.error(f"Database operation failed after {max_retries} attempts: {e}")
-                        logger.error(traceback.format_exc())
-                        raise
-        return wrapper
-    return decorator
 
-# Database service class
 class StarsDatabaseService:
     @staticmethod
     @with_database_retry()
-    async def get_user_data(user_id): # type: ignore
-        """Get user data with retry mechanism"""
+    async def get_user_data(user_id):
         return await db.users.find_one({"user_id": user_id})
 
 class CardPaginationView(View):
@@ -234,31 +211,11 @@ class Stars(commands.Cog):
     @app_commands.command(name="stars", description="View your entire collection of superstar cards.")
     async def stars(self, interaction: discord.Interaction):
         user_id = str(interaction.user.id)
-        
+        if not await check_rate_and_reply(interaction, user_id, "stars", 1, COMMAND_COOLDOWN):
+            return
         try:
-            # Check rate limit
-            if not await check_rate_limit(user_id, "stars", 1, COMMAND_COOLDOWN):
-                await interaction.response.send_message(
-                    f"Please wait before using this command again.",
-                    ephemeral=True
-                )
-                logger.warning(f"Rate limit hit for user {user_id} on stars command")
-                return
-                
-            # Defer response due to potential database operations
             await interaction.response.defer(thinking=True)
-            
-            try:
-                # Check if the user exists in the database
-                user_data = await StarsDatabaseService.get_user_data(user_id)
-            except Exception as e:
-                logger.error(f"Error fetching user data: {e}")
-                logger.error(traceback.format_exc())
-                await interaction.followup.send(
-                    "An error occurred while checking your account. Please try again.",
-                    ephemeral=True
-                )
-                return
+            user_data = await StarsDatabaseService.get_user_data(user_id)
 
             if not user_data:
                 await interaction.followup.send(
@@ -308,23 +265,8 @@ class Stars(commands.Cog):
                 )
                 
         except Exception as e:
-            logger.error(f"Error in stars command: {e}")
-            logger.error(traceback.format_exc())
-            
-            # Handle errors differently based on whether we've already deferred
-            try:
-                await interaction.followup.send(
-                    "An error occurred while showing your card collection. Please try again.",
-                    ephemeral=True
-                )
-            except:
-                try:
-                    await interaction.response.send_message(
-                        "An error occurred while showing your card collection. Please try again.",
-                        ephemeral=True
-                    )
-                except:
-                    pass  # Last resort if all else fails
+            logger.error(f"Error in stars command: {e}\n{traceback.format_exc()}")
+            await safe_send(interaction, "An error occurred while showing your card collection. Please try again.", ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(Stars(bot))
